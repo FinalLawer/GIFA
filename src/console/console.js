@@ -407,6 +407,48 @@ function paintRange(el) {
   el.style.setProperty('--fill', `${Math.min(100, Math.max(0, pct))}%`);
 }
 
+/** 把范围控件的值写进去，同时刷新右侧数值 */
+function setRange(id, valId, value, fallback, suffix) {
+  const el = $(id);
+  if (!el) return;
+  const v = Number.isFinite(Number(value)) ? Number(value) : fallback;
+  el.value = String(v);
+  const label = $(valId);
+  if (label) label.textContent = `${v}${suffix}`;
+  // 设完值必须重画填充条，否则蓝色那段还停在旧位置
+  paintRange(el);
+}
+
+/**
+ * 绑定一个字幕/弹幕外观滑块：拖动时实时下发，松手才落盘。
+ *
+ * 用 input 事件做实时预览、change 事件做持久化，避免拖动过程中
+ * 每一帧都写一次 settings.json。
+ */
+function bindStyleRange(id, valId, suffix, makePatch) {
+  const el = $(id);
+  if (!el) return;
+  const label = $(valId);
+  const paint = () => {
+    if (label) label.textContent = `${el.value}${suffix}`;
+  };
+  el.addEventListener('input', () => {
+    paint();
+    window.api.save(makePatch(Number(el.value)));
+  });
+  el.addEventListener('change', () => {
+    paint();
+    window.api.save(makePatch(Number(el.value)));
+  });
+}
+
+function paintRange(el) {
+  const min = Number(el.min) || 0;
+  const max = Number(el.max) || 100;
+  const pct = max > min ? ((Number(el.value) - min) / (max - min)) * 100 : 0;
+  el.style.setProperty('--fill', `${Math.min(100, Math.max(0, pct))}%`);
+}
+
 function renderPlaybackHints() {
   const hotkeys = state.boot.settings.hotkeys || {};
   const immersionKey = prettify(hotkeys.toggleImmersion ?? 'Alt+I');
@@ -440,6 +482,47 @@ function fillSettings(settings) {
   renderGamepadDevices(settings);
   $('setImmersion').checked = state.immersion;
   $('setHoverFade').checked = settings.hoverFadeEnabled !== false;
+  $('setSubtitleSprite').checked = !!settings.enableSubtitleSprite;
+  $('setSubHideNative').checked = settings.subtitleHideNative !== false;
+  $('setSubUseApi').checked = settings.subtitleUseApi !== false;
+  $('setSubMergeOverlap').checked = settings.subtitleMergeOverlap !== false;
+  $('setSubAutoOpen').checked = settings.subtitleAutoOpen !== false;
+  $('setSubHideOnPause').checked = settings.subtitleHideOnPause === true;
+
+  // 字幕外观
+  setRange('setSubScale', 'subScaleVal', settings.subtitleScale, 100, '%');
+  setRange('setSubOffset', 'subOffsetVal', settings.subtitleOffset, 230, 'px');
+  setRange('setSubBg', 'subBgVal', settings.subtitleBgOpacity, 70, '%');
+  setRange('setSubRadius', 'subRadiusVal', settings.subtitleRadius, 8, 'px');
+  setRange('setSubWeight', 'subWeightVal', settings.subtitleWeight, 800, '');
+  setRange('setSubMaxWidth', 'subMaxWidthVal', settings.subtitleMaxWidth, 88, '%');
+  setRange('setSubHold', 'subHoldVal', settings.subtitleHold, 3, 's');
+  $('setSubColor').value = /^#[0-9a-f]{6}$/i.test(settings.subtitleColor || '')
+  $('setSubColor').value = /^#[0-9a-f]{6}$/i.test(settings.subtitleColor || '')
+    ? settings.subtitleColor
+    : '#ffffff';
+  $('setSubStroke').value = settings.subtitleStroke || 'outline';
+  $('setSubPos').value = settings.subtitlePos || 'center';
+  $('setSubKeepRatio').checked = settings.subtitleKeepRatio !== false;
+  $('setSubFade').checked = settings.subtitleFade !== false;
+  $('setTurnLR').checked = settings.turnEnableLR !== false;
+  $('setTurnUD').checked = settings.turnEnableUD !== false;
+  // 转向外观
+  setRange('setTurnOffset', 'turnOffsetVal', settings.turnOffset, 400, 'px');
+  setRange('setTurnScale', 'turnScaleVal', settings.turnScale, 100, '%');
+  setRange('setTurnDuration', 'turnDurationVal', settings.turnDuration, 2, 's');
+  setRange('setTurnOpacity', 'turnOpacityVal', settings.turnOpacity, 85, '%');
+  setRange('setTurnPosY', 'turnPosYVal', settings.turnPosY, 50, '%');
+  setRange('setTurnPosX', 'turnPosXVal', settings.turnPosX, 50, '%');
+  $('setTurnColor').value = /^#[0-9a-f]{6}$/i.test(settings.turnColor || '')
+  $('setSubPauseOnClear').checked = settings.subtitlePauseOnClear === true;
+  const pauseDelay = Number(settings.subtitlePauseDelay);
+  const delay = Number.isFinite(pauseDelay) ? Math.max(0, Math.min(10, pauseDelay)) : 2.5;
+  $('setSubPauseDelay').value = String(delay);
+  $('subPauseDelayVal').textContent = delay === 0 ? '立即' : delay + ' s';
+  $('setTurnReminder').checked = !!settings.enableTurnReminder;
+  $('setOverlayRadar').checked = settings.overlayRadar === true;
+  $('setAlertEnabled').checked = !!settings.alertEnabled;
   const holdRate = Number(settings.holdPlaybackRate);
   $('setHoldRate').value = String(HOLD_RATES.includes(holdRate) ? holdRate : 2);
   renderPlaybackHints();
@@ -477,6 +560,121 @@ function wireSettings() {
     const enabled = event.target.checked;
     state.boot.settings.hoverFadeEnabled = enabled;
     window.api.save({ hoverFadeEnabled: enabled });
+  });
+  $('setSubtitleSprite').addEventListener('change', (event) => {
+    const on = event.target.checked;
+    state.boot.settings.enableSubtitleSprite = on;
+    window.api.save({ enableSubtitleSprite: on });
+    toast(on ? '已启用底部字幕精灵' : '已关闭字幕精灵');
+  });
+  $('setSubHideNative').addEventListener('change', (event) => {
+    const on = event.target.checked;
+    state.boot.settings.subtitleHideNative = on;
+    window.api.save({ subtitleHideNative: on });
+    toast(on ? '已隐藏播放器原生字幕' : '原生字幕恢复显示');
+  });
+  const subSwitch = (id, key) => {
+    $(id).addEventListener('change', (event) => {
+      const on = event.target.checked;
+      state.boot.settings[key] = on;
+      window.api.save({ [key]: on });
+    });
+  };
+  subSwitch('setSubUseApi', 'subtitleUseApi');
+  subSwitch('setSubMergeOverlap', 'subtitleMergeOverlap');
+  subSwitch('setSubAutoOpen', 'subtitleAutoOpen');
+  $('setSubHideOnPause').addEventListener('change', (event) => {
+    const on = event.target.checked;
+    state.boot.settings.subtitleHideOnPause = on;
+    window.api.save({ subtitleHideOnPause: on });
+  });
+  $('setSubPauseOnClear').addEventListener('change', (event) => {
+    const on = event.target.checked;
+    state.boot.settings.subtitlePauseOnClear = on;
+    window.api.save({ subtitlePauseOnClear: on });
+  });
+  $('setSubPauseDelay').addEventListener('input', (event) => {
+    const v = Number(event.target.value);
+    $('subPauseDelayVal').textContent = v === 0 ? '立即' : v + ' s';
+    state.boot.settings.subtitlePauseDelay = v;
+    window.api.save({ subtitlePauseDelay: v });
+  });
+
+  /* ---- 魔改扩展：字幕外观 ---- */
+  bindStyleRange('setSubScale', 'subScaleVal', '%', (v) => ({ subtitle: { scale: v } }));
+
+  bindStyleRange('setSubOffset', 'subOffsetVal', 'px', (v) => ({ subtitle: { offset: v } }));
+
+  bindStyleRange('setSubBg', 'subBgVal', '%', (v) => ({ subtitle: { bgOpacity: v } }));
+
+  bindStyleRange('setSubRadius', 'subRadiusVal', 'px', (v) => ({ subtitle: { radius: v } }));
+
+  bindStyleRange('setSubWeight', 'subWeightVal', '', (v) => ({ subtitle: { weight: v } }));
+
+  bindStyleRange('setSubMaxWidth', 'subMaxWidthVal', '%', (v) => ({ subtitle: { maxWidth: v } }));
+
+  bindStyleRange('setSubHold', 'subHoldVal', 's', (v) => ({ subtitle: { hold: v } }));
+
+  $('setSubColor').addEventListener('change', (event) => {
+    window.api.save({ subtitle: { color: event.target.value } });
+  });
+
+  $('setSubStroke').addEventListener('change', (event) => {
+    window.api.save({ subtitle: { stroke: event.target.value } });
+  });
+
+  $('setSubPos').addEventListener('change', (event) => {
+    window.api.save({ subtitle: { pos: event.target.value } });
+  });
+
+  $('setSubKeepRatio').addEventListener('change', (event) => {
+    window.api.save({ subtitle: { keepRatio: event.target.checked } });
+  });
+
+  $('setSubFade').addEventListener('change', (event) => {
+    window.api.save({ subtitle: { fade: event.target.checked } });
+  });
+
+  $('setTurnLR').addEventListener('change', (event) => {
+    state.boot.settings.turnEnableLR = event.target.checked;
+    window.api.save({ turn: { enableLR: event.target.checked } });
+  });
+
+  $('setTurnUD').addEventListener('change', (event) => {
+    state.boot.settings.turnEnableUD = event.target.checked;
+    window.api.save({ turn: { enableUD: event.target.checked } });
+  });
+
+  /* ---- 魔改扩展：转向外观 ---- */
+  bindStyleRange('setTurnOffset', 'turnOffsetVal', 'px', (v) => ({ turn: { offset: v } }));
+
+  bindStyleRange('setTurnScale', 'turnScaleVal', '%', (v) => ({ turn: { scale: v } }));
+
+  bindStyleRange('setTurnDuration', 'turnDurationVal', 's', (v) => ({ turn: { duration: v } }));
+
+  bindStyleRange('setTurnOpacity', 'turnOpacityVal', '%', (v) => ({ turn: { opacity: v } }));
+
+  bindStyleRange('setTurnPosY', 'turnPosYVal', '%', (v) => ({ turn: { posY: v } }));
+
+  bindStyleRange('setTurnPosX', 'turnPosXVal', '%', (v) => ({ turn: { posX: v } }));
+
+  $('setTurnColor').addEventListener('change', (event) => {
+    window.api.save({ turn: { color: event.target.value } });
+  });
+  $('setTurnReminder').addEventListener('change', (event) => {
+    const on = event.target.checked;
+    state.boot.settings.enableTurnReminder = on;
+    window.api.save({ enableTurnReminder: on });
+  });
+  $('setOverlayRadar').addEventListener('change', (event) => {
+    const on = event.target.checked;
+    state.boot.settings.overlayRadar = on;
+    window.api.save({ overlayRadar: on });
+  });
+  $('setAlertEnabled').addEventListener('change', (event) => {
+    const on = event.target.checked;
+    state.boot.settings.alertEnabled = on;
+    window.api.save({ alertEnabled: on });
   });
   $('setHoldRate').addEventListener('change', (event) => {
     const holdRate = Number(event.target.value);
