@@ -407,6 +407,48 @@ function paintRange(el) {
   el.style.setProperty('--fill', `${Math.min(100, Math.max(0, pct))}%`);
 }
 
+/** 把范围控件的值写进去，同时刷新右侧数值 */
+function setRange(id, valId, value, fallback, suffix) {
+  const el = $(id);
+  if (!el) return;
+  const v = Number.isFinite(Number(value)) ? Number(value) : fallback;
+  el.value = String(v);
+  const label = $(valId);
+  if (label) label.textContent = `${v}${suffix}`;
+  // 设完值必须重画填充条，否则蓝色那段还停在旧位置
+  paintRange(el);
+}
+
+/**
+ * 绑定一个字幕/弹幕外观滑块：拖动时实时下发，松手才落盘。
+ *
+ * 用 input 事件做实时预览、change 事件做持久化，避免拖动过程中
+ * 每一帧都写一次 settings.json。
+ */
+function bindStyleRange(id, valId, suffix, makePatch) {
+  const el = $(id);
+  if (!el) return;
+  const label = $(valId);
+  const paint = () => {
+    if (label) label.textContent = `${el.value}${suffix}`;
+  };
+  el.addEventListener('input', () => {
+    paint();
+    window.api.save(makePatch(Number(el.value)));
+  });
+  el.addEventListener('change', () => {
+    paint();
+    window.api.save(makePatch(Number(el.value)));
+  });
+}
+
+function paintRange(el) {
+  const min = Number(el.min) || 0;
+  const max = Number(el.max) || 100;
+  const pct = max > min ? ((Number(el.value) - min) / (max - min)) * 100 : 0;
+  el.style.setProperty('--fill', `${Math.min(100, Math.max(0, pct))}%`);
+}
+
 function renderPlaybackHints() {
   const hotkeys = state.boot.settings.hotkeys || {};
   const immersionKey = prettify(hotkeys.toggleImmersion ?? 'Alt+I');
@@ -441,10 +483,15 @@ function fillSettings(settings) {
   $('setImmersion').checked = state.immersion;
   $('setHoverFade').checked = settings.hoverFadeEnabled !== false;
   $('setDanmaku').checked = !!settings.enableDanmakuProjection;
-  $('setDmOpacity').value = String(settings.danmakuOpacity ?? 80);
-  $('dmOpacityVal').textContent = String(settings.danmakuOpacity ?? 80);
-  $('setDmScale').value = String(settings.danmakuScale ?? 100);
-  $('dmScaleVal').textContent = String(settings.danmakuScale ?? 100);
+  // 弹幕外观
+  setRange('setDmArea', 'dmAreaVal', settings.danmakuArea, 50, '%');
+  setRange('setDmOpacity', 'dmOpacityVal', settings.danmakuOpacity, 80, '%');
+  setRange('setDmScale', 'dmScaleVal', settings.danmakuScale, 100, '%');
+  setRange('setDmSpeed', 'dmSpeedVal', settings.danmakuSpeed, 50, '');
+  setRange('setDmWeight', 'dmWeightVal', settings.danmakuWeight, 700, '');
+  setRange('setDmMax', 'dmMaxVal', settings.danmakuMax, 60, '');
+  $('setDmStroke').checked = settings.danmakuStroke !== false;
+  $('setDmHideNative').checked = settings.danmakuHideNative !== false;
   const holdRate = Number(settings.holdPlaybackRate);
   $('setHoldRate').value = String(HOLD_RATES.includes(holdRate) ? holdRate : 2);
   renderPlaybackHints();
@@ -496,8 +543,20 @@ function wireSettings() {
       window.api.save({ [key]: v });
     });
   };
-  dmRange('setDmOpacity', 'danmakuOpacity', 'dmOpacityVal');
-  dmRange('setDmScale', 'danmakuScale', 'dmScaleVal');
+  bindStyleRange('setDmArea', 'dmAreaVal', '%', (v) => ({ danmaku: { area: v } }));
+  bindStyleRange('setDmOpacity', 'dmOpacityVal', '%', (v) => ({ danmaku: { opacity: v } }));
+  bindStyleRange('setDmScale', 'dmScaleVal', '%', (v) => ({ danmaku: { scale: v } }));
+  bindStyleRange('setDmSpeed', 'dmSpeedVal', '', (v) => ({ danmaku: { speed: v } }));
+  bindStyleRange('setDmWeight', 'dmWeightVal', '', (v) => ({ danmaku: { weight: v } }));
+  bindStyleRange('setDmMax', 'dmMaxVal', '', (v) => ({ danmaku: { max: v } }));
+  $('setDmHideNative').addEventListener('change', (event) => {
+    state.boot.settings.danmakuHideNative = event.target.checked;
+    window.api.save({ danmakuHideNative: event.target.checked });
+    toast(event.target.checked ? '已隐藏播放器原生弹幕' : '原生弹幕恢复显示');
+  });
+  $('setDmStroke').addEventListener('change', (event) => {
+    window.api.save({ danmaku: { stroke: event.target.checked } });
+  });
   $('setHoldRate').addEventListener('change', (event) => {
     const holdRate = Number(event.target.value);
     if (!HOLD_RATES.includes(holdRate)) return;
