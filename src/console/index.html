@@ -274,6 +274,25 @@
                   <span class="setting-text"><strong>窗口置顶</strong><small>浮窗保持在游戏上方。</small></span>
                   <span class="switch"><input type="checkbox" id="setPin" /></span>
                 </label>
+                <label class="setting" for="setRatioLock">
+                  <span class="setting-ico"><svg class="ico"><use href="#i-resize"></use></svg></span>
+                  <span class="setting-text">
+                    <strong>锁定 16:9 比例</strong>
+                    <small>锁的是视频内容区，不含标题栏和控制条；浮窗底部也有个 16:9 按钮</small>
+                  </span>
+                  <span class="switch"><input type="checkbox" id="setRatioLock" /></span>
+                </label>
+                <div class="setting">
+                  <span class="setting-ico"><svg class="ico"><use href="#i-pin"></use></svg></span>
+                  <span class="setting-text">
+                    <strong>贴边吸附微调</strong>
+                    <small>贴边后仍有缝隙就往外推，切边就往回收</small>
+                  </span>
+                  <span class="setting-ctrl">
+                    <input type="range" id="setSnapAdjust" min="-20" max="20" step="1" />
+                    <span class="val" id="snapAdjustVal">—</span>
+                  </span>
+                </div>
                 <label class="setting" for="setPass">
                   <span class="setting-ico"><svg class="ico"><use href="#i-cursor"></use></svg></span>
                   <span class="setting-text"><strong>鼠标穿透</strong><small>让鼠标点击直接落到游戏里。</small></span>

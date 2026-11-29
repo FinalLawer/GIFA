@@ -435,6 +435,14 @@ function renderGamepadDevices(settings) {
 
 function fillSettings(settings) {
   $('setPin').checked = !!settings.pinned;
+  $('setRatioLock').checked = settings.ratioLocked === true;
+  {
+    const adj = Number(settings.snapAdjustment);
+    const v = Number.isFinite(adj) ? Math.max(-20, Math.min(20, adj)) : 0;
+    $('setSnapAdjust').value = String(v);
+    $('snapAdjustVal').textContent = v === 0 ? '0 px' : (v > 0 ? `+${v} px` : `${v} px`);
+    paintRange($('setSnapAdjust'));
+  }
   $('setPass').checked = !!settings.clickThrough;
   $('setGamepadEnabled').checked = settings.gamepad?.enabled !== false;
   renderGamepadDevices(settings);
@@ -589,6 +597,21 @@ function wireBearing() {
     const v = Number(e.target.value);
     $('sizeVal').textContent = String(v);
     window.api.overlayRadius(v);
+  });
+
+  /* ---- 比例锁定 / 贴边吸附微调 ---- */
+  $('setRatioLock').addEventListener('change', (event) => {
+    const on = event.target.checked;
+    state.boot.settings.ratioLocked = on;
+    window.api.save({ ratioLocked: on });
+    toast(on ? '已锁定 16:9' : '已解除比例锁定');
+  });
+  $('setSnapAdjust').addEventListener('input', (event) => {
+    const v = Number(event.target.value);
+    $('snapAdjustVal').textContent = v === 0 ? '0 px' : (v > 0 ? `+${v} px` : `${v} px`);
+    paintRange(event.target);
+    state.boot.settings.snapAdjustment = v;
+    window.api.save({ snapAdjustment: v });
   });
 
   $('bearingLayout').addEventListener('change', (event) => {
