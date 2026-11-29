@@ -463,6 +463,24 @@ const DEFAULT_SETTINGS = {
   subtitlePauseDelay: 2.5,
   // 字幕位置：bottom / top
   subtitlePos: 'bottom',
+  turnOffset: 400,
+  turnScale: 100,
+  turnDuration: 2,
+  turnOpacity: 85,
+  turnColor: '#49b2fc',
+  turnPosY: 50,
+  turnPosX: 50,
+  subtitleScale: 100,          // 字号 50-200%
+  subtitleColor: '#ffffff',    // 文字颜色
+  subtitleStroke: 'outline',   // none | outline(四向黑边) | shadow(单向投影)
+  subtitleOffset: 230,         // 距屏幕底边 px，10-500（默认按用户实测调到 230）
+  subtitleBgOpacity: 70,       // 背景不透明度 0-100%
+  subtitleKeepRatio: true,     // 等比缩放（随屏幕高度放大）
+  subtitleFade: true,          // 淡入淡出
+  subtitleHold: 3,             // 一句话停留多久（秒）
+  subtitleMaxWidth: 88,        // 字幕最大宽度（% 屏宽）
+  subtitleWeight: 800,         // 字重 500-900
+  subtitleRadius: 8,           // 背景圆角(px)
   /* 转向提醒：字幕里出现「左转/右转/往东」等词时，
    * 在画面边缘弹一个大箭头。与字幕层共用同一个窗口。 */
   enableTurnReminder: false,
@@ -1164,6 +1182,9 @@ function destroySubtitleWindow() {
 }
 
 /** 校验并写入一组字幕外观字段（非法值直接忽略，保留原值） */
+const SUB_POS_LIST = ['center', 'left', 'right'];
+const SUB_STROKE_LIST = ['none', 'outline', 'shadow'];
+
 function applySubtitleStylePatch(patch = {}) {
   const clamp = (v, min, max, fb) =>
     Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Math.round(Number(v)))) : fb;
@@ -2755,8 +2776,11 @@ function registerIpc() {
       if (typeof patch[key] === 'boolean') { settings[key] = patch[key]; subChanged = true; }
     }
     if (patch.subtitle && typeof patch.subtitle === 'object') {
-      if (patch.subtitle.pos !== undefined) settings.subtitlePos = patch.subtitle.pos;
+      applySubtitleStylePatch(patch.subtitle);
       subChanged = true;
+    }
+    if (patch.turn && typeof patch.turn === 'object') {
+      applyTurnStylePatch(patch.turn);
     }
     if (subChanged) pushSubtitleConfig();
     // 清怪暂停的延迟秒数（0~10，0 = 立即）
