@@ -269,6 +269,84 @@
                   <span class="setting-text"><strong>鼠标移入自动变淡</strong><small>沉浸模式下，鼠标移入时降至 10% 不透明度。</small></span>
                   <span class="switch"><input type="checkbox" id="setHoverFade" /></span>
                 </label>
+            <section class="card">
+              <div class="card-head">
+                <span class="card-ico"><svg class="ico"><use href="#i-volume"></use></svg></span>
+                <div class="card-heading">
+                  <h2>弹幕</h2>
+                  <p>把 B 站弹幕镜像到一块全屏透明置顶层上飘过</p>
+                </div>
+              </div>
+              <div class="card-body">
+                <label class="setting" for="setDanmaku">
+                  <span class="setting-ico"><svg class="ico"><use href="#i-play"></use></svg></span>
+                  <span class="setting-text">
+                    <strong>启用全屏弹幕投影</strong>
+                    <small>弹幕飘在游戏画面上，鼠标完全穿透</small>
+                  </span>
+                  <span class="switch"><input type="checkbox" id="setDanmaku" /></span>
+                </label>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-head">
+                <span class="card-ico"><svg class="ico"><use href="#i-volume"></use></svg></span>
+                <div class="card-heading">
+                  <h2>弹幕外观</h2>
+                  <p>只影响投影层，不改 B 站播放器里的弹幕</p>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="setting">
+                  <span class="setting-ico"><svg class="ico"><use href="#resize"></use></svg></span>
+                  <span class="setting-text"><strong>显示区域高度</strong><small>占屏幕高度的百分比</small></span>
+                  <span class="setting-ctrl"><input type="range" id="setDmArea" min="10" max="100" step="5" /><span class="val" id="dmAreaVal">—</span></span>
+                </div>
+                <div class="setting">
+                  <span class="setting-ico"><svg class="ico"><use href="#eye"></use></svg></span>
+                  <span class="setting-text"><strong>不透明度</strong><small>百分比</small></span>
+                  <span class="setting-ctrl"><input type="range" id="setDmOpacity" min="0" max="100" step="5" /><span class="val" id="dmOpacityVal">—</span></span>
+                </div>
+                <div class="setting">
+                  <span class="setting-ico"><svg class="ico"><use href="#sliders"></use></svg></span>
+                  <span class="setting-text"><strong>字号</strong><small>相对默认字号的百分比</small></span>
+                  <span class="setting-ctrl"><input type="range" id="setDmScale" min="50" max="200" step="5" /><span class="val" id="dmScaleVal">—</span></span>
+                </div>
+                <div class="setting">
+                  <span class="setting-ico"><svg class="ico"><use href="#clock"></use></svg></span>
+                  <span class="setting-text"><strong>滚动速度</strong><small>0 最慢，100 最快</small></span>
+                  <span class="setting-ctrl"><input type="range" id="setDmSpeed" min="0" max="100" step="5" /><span class="val" id="dmSpeedVal">—</span></span>
+                </div>
+                <div class="setting">
+                  <span class="setting-ico"><svg class="ico"><use href="#sliders"></use></svg></span>
+                  <span class="setting-text"><strong>字重</strong><small>越大越粗</small></span>
+                  <span class="setting-ctrl"><input type="range" id="setDmWeight" min="400" max="900" step="50" /><span class="val" id="dmWeightVal">—</span></span>
+                </div>
+                <div class="setting">
+                  <span class="setting-ico"><svg class="ico"><use href="#sliders"></use></svg></span>
+                  <span class="setting-text"><strong>同屏上限</strong><small>防止过密</small></span>
+                  <span class="setting-ctrl"><input type="range" id="setDmMax" min="10" max="150" step="5" /><span class="val" id="dmMaxVal">—</span></span>
+                </div>
+                <label class="setting" for="setDmHideNative">
+                  <span class="setting-ico"><svg class="ico"><use href="#i-eye"></use></svg></span>
+                  <span class="setting-text">
+                    <strong>隐藏播放器原生弹幕</strong>
+                    <small>投影开着时把播放器那层藏掉，避免同一批弹幕出现两遍</small>
+                  </span>
+                  <span class="switch"><input type="checkbox" id="setDmHideNative" /></span>
+                </label>
+
+                <label class="setting" for="setDmStroke">
+                  <span class="setting-ico"><svg class="ico"><use href="#i-warn"></use></svg></span>
+                  <span class="setting-text">
+                    <strong>四向黑描边</strong>
+                    <small>浅色画面上更清楚</small>
+                  </span>
+                  <span class="switch"><input type="checkbox" id="setDmStroke" /></span>
+                </label>
+              </div>
+            </section>
                 <label class="setting" for="setPin">
                   <span class="setting-ico"><svg class="ico"><use href="#i-pin"></use></svg></span>
                   <span class="setting-text"><strong>窗口置顶</strong><small>浮窗保持在游戏上方。</small></span>
