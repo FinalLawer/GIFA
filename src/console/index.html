@@ -279,16 +279,49 @@
                   <span class="setting-text"><strong>关闭启动器时最小化到托盘</strong><small>从托盘菜单可以彻底退出。</small></span>
                   <span class="switch"><input type="checkbox" id="setCloseToTray" /></span>
                 </label>
+
+                <label class="setting" for="setTrayClickFloat">
+                  <span class="setting-ico"><svg class="ico"><use href="#i-window"></use></svg></span>
+                  <span class="setting-text">
+                    <strong>托盘单击切换浮窗</strong>
+                    <small>关掉则单击显示启动器（双击始终显示启动器）</small>
+                  </span>
+                  <span class="switch"><input type="checkbox" id="setTrayClickFloat" /></span>
+                </label>
                 <label class="setting" for="setAvoidHide">
                   <span class="setting-ico"><svg class="ico"><use href="#i-eye"></use></svg></span>
                   <span class="setting-text"><strong>智能防遮挡</strong><small>字幕提到地图 / 锚点 / 传送时，暂时取消浮窗变淡。</small></span>
                   <span class="switch"><input type="checkbox" id="setAvoidHide" /></span>
                 </label>
+
+                <div class="setting">
+                  <span class="setting-ico"><svg class="ico"><use href="#i-clock"></use></svg></span>
+                  <span class="setting-text">
+                    <strong>保持时长</strong>
+                    <small>关键词出现后保持不透明多久</small>
+                  </span>
+                  <span class="setting-ctrl">
+                    <input type="range" id="setAvoidHold" min="1" max="10" step="1" />
+                    <span class="val" id="avoidHoldVal">4s</span>
+                  </span>
+                </div>
                 <label class="setting" for="setCombatFade">
                   <span class="setting-ico"><svg class="ico"><use href="#i-eye"></use></svg></span>
                   <span class="setting-text"><strong>战斗时自动压暗</strong><small>检测到连点或按 Q / R 时临时降低浮窗不透明度。</small></span>
                   <span class="switch"><input type="checkbox" id="setCombatFade" /></span>
                 </label>
+
+                <div class="setting">
+                  <span class="setting-ico"><svg class="ico"><use href="#i-clock"></use></svg></span>
+                  <span class="setting-text">
+                    <strong>战斗半透明度</strong>
+                    <small>越小越透明（75 = 保留四分之三）</small>
+                  </span>
+                  <span class="setting-ctrl">
+                    <input type="range" id="setCombatOpacity" min="10" max="100" step="5" />
+                    <span class="val" id="combatOpacityVal">75%</span>
+                  </span>
+                </div>
                 <label class="setting" for="setPin">
                   <span class="setting-ico"><svg class="ico"><use href="#i-pin"></use></svg></span>
                   <span class="setting-text"><strong>窗口置顶</strong><small>浮窗保持在游戏上方。</small></span>
