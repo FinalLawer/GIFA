@@ -440,7 +440,11 @@ const DEFAULT_SETTINGS = {
     y: null
   },
   // 手柄：L3 按住弹八方向圆盘，右摇杆选动作。结构与出厂值都在 gamepad-config.js
-  gamepad: DEFAULT_GAMEPAD
+  gamepad: DEFAULT_GAMEPAD,
+  /* 比例锁定：拖动改变宽度时按 16:9 实时校正高度 */
+  ratioLocked: false,
+  /* 贴边吸附的微调量（正数往外推、负数回缩），四边统一叠加 */
+  snapAdjustment: 0
 };
 
 /**
@@ -496,6 +500,27 @@ function updatePlaybackSettings(s, patch = {}) {
 
 let settings = structuredClone(DEFAULT_SETTINGS);
 let win = null;         // 跟跑浮窗（无边框置顶，只管播放）
+// 比例锁定：setBounds 会再触发 resize，用它挡住递归
+let ratioGuard = false;
+/* 16:9 锁的是**视频内容区**而不是整个窗口：标题栏 + 控制条那 64px 的 chrome
+ * 不该算进 16:9，否则画面会被压扁一点点，越放大越明显。
+ * chromeHeight 由渲染层上报（window.innerHeight - #stage.clientHeight），
+ * 这样地址栏展开/收起、不同 DPI 下都能保持精确比例。 */
+let chromeHeight = 64;
+let chromeReportedAt = 0;
+let ratioEnforceTimer = null;
+let ratioApplying = false;
+let snapHit = null;
+let lastSnapEdges = null;
+
+/**
+ * chrome 高度由渲染层自己上报（见 app.js 的 wireChromeHeight）。
+ * 这里保留函数只是为了兼容调用点 —— 窗口刚创建时布局还没定型，
+ * 主进程主动去量会稳定偏大约 39px，那正是「锁定开着但比例不对」的根因。
+ */
+function refreshChromeHeight() {
+  return Promise.resolve(chromeHeight);
+}
 let consoleWin = null;  // 启动器（所有设置都在这里）
 let loginWin = null;
 let playbackGuest = null;
@@ -860,6 +885,33 @@ function createWindow() {
   win.on('resize', rememberBounds);
   win.on('restore', syncImmersionBoundsAfterRestore);
 
+  /* ---- 贴边吸附 ---- */
+  win.on('will-move', (_e, newBounds) => {
+    if (!win || win.isDestroyed() || win.isFullScreen()) {
+      showSnapZone(null);
+      return;
+    }
+    showSnapZone(computeSnap(newBounds));
+  });
+  win.on('moved', () => {
+    if (!win || win.isDestroyed()) return;
+    applySnap();
+    showSnapZone(null);
+  });
+
+  /* ---- 比例锁定 ----
+   * 拖动时不要每帧纠正（会把窗口拽得发飘），停下来 120ms 后按最终宽度校正一次。
+   * ratioGuard 挡住 setBounds 引起的那一轮 resize，避免死循环。 */
+  let ratioEnforceTimer = null;
+  win.on('resize', () => {
+    clearTimeout(ratioEnforceTimer);
+    ratioEnforceTimer = setTimeout(() => {
+      if (!win || win.isDestroyed() || !settings.ratioLocked) return;
+      enforceRatio(win.getBounds().width);
+    }, 120);
+  });
+  win.on('closed', () => { clearTimeout(ratioEnforceTimer); });
+
   win.on('closed', () => {
     win = null;
     cancelTemporarySpeed();
@@ -929,6 +981,350 @@ function syncHoverFade() {
   hoverFaded = false;
   applyWindowPresentation();
   if (immersion && settings.hoverFadeEnabled) hoverTimer = setInterval(updateHoverFade, 60);
+}
+
+const SNAP_THRESHOLD = 20;
+
+// 100% 缩放下的不可见边框基准厚度
+const BASE_OFFSET = 8;
+
+/**
+ * 四边各自的微调量。最终坐标 = 动态基准 ± 对应 ADJUST。
+ *  左 / 上：坐标原点 **减去** 基准，再 **加上** ADJUST（ADJUST 越大越往屏幕里收）
+ *  右 / 下：坐标 + 屏幕尺寸 − 窗口尺寸 **加上** 基准，再 **加上** ADJUST（越大越往外推）
+ * 最新实测（100% 缩放）：上 / 左 / 下 三条边已经严丝合缝，只剩右边有缝。
+ * 当前这组值的实际效果：
+ *   上 y = 0            —— 完美
+ *   左 x = -4           —— 完美
+ *   下 y = 屏高-窗高+8  —— 完美
+ *   右 x = 屏宽-窗宽+16 —— 在动态基准之上再往外推 8px，用来补右边那条缝
+ * 所以现在唯一可能还要动的只有 ADJUST.right。
+ */
+const ADJUST = {
+  top: 8, // 基准 8 被抵消 → y 回到 0，保持完美
+  left: 4, // → x = -8 + 4 = -4，与上一版一致；还切就往 8 加
+  // 右边缘：只剩这一条缝了，单独加大补偿（唯一需要继续微调的数字）
+  // 贴右公式：x = 屏幕x + 屏幕宽 − 窗口宽 + 动态基准 + ADJUST.right
+  // 还缝就继续调大（12、16…）；万一调成切边就往回调小
+  right: 8,
+  bottom: 0 // 同上
+};
+
+
+/**
+ * 计算当前窗口所在屏的「不可见边框」厚度。
+ *
+ * 主路径：BASE_OFFSET × scaleFactor（100% → 8，125% → 10，150% → 12）。
+ * 兜底：如果 Electron 版本支持 getContentBounds，就用
+ *       (bounds - contentBounds) / 2 反推真实边框，比缩放估算更准。
+ *       两者取「更大的合理值」，但仅当测出来的值不超过基准两倍时才采信，
+ *       避免某些平台上 contentBounds 恒等于 bounds 或返回 0 把补偿算没。
+ */
+function dynamicBorderOffset() {
+  let scale = 1;
+  let display = null;
+  try {
+    display = screen.getDisplayMatching(win && !win.isDestroyed() ? win.getBounds() : screen.getPrimaryDisplay().bounds);
+  } catch {
+    display = null;
+  }
+  if (display && Number.isFinite(display.scaleFactor) && display.scaleFactor > 0) {
+    scale = display.scaleFactor;
+  }
+
+  const dyn = Math.max(0, Math.round(BASE_OFFSET * scale));
+  let frameX = dyn;
+  let frameY = dyn;
+
+  try {
+    const b = win && !win.isDestroyed() ? win.getBounds() : null;
+    const c = win && !win.isDestroyed() && typeof win.getContentBounds === 'function' ? win.getContentBounds() : null;
+    if (b && c && Number.isFinite(c.width) && Number.isFinite(c.height)) {
+      const dx = Math.round((b.width - c.width) / 2);
+      const dy = Math.round((b.height - c.height) / 2);
+      // 只在「测出来的值合理」时采信：大于 0 且不超过基准两倍
+      if (dx > 0 && dx <= dyn * 2) frameX = dx;
+      if (dy > 0 && dy <= dyn * 2) frameY = dy;
+    }
+  } catch {
+    /* 该方法在部分版本/平台上不可用，保持 scaleFactor 的结果 */
+  }
+
+  return { x: frameX, y: frameY, scale, dyn };
+}
+
+/**
+ * 判断窗口是否贴近屏幕某条边。
+ * 返回 { edges: ['left'...], target: {x, y} } 或 null。
+ * edges 可能是两条（贴角），这样渲染层能同时点亮两条线。
+ */
+function computeSnap(newBounds) {
+  if (!newBounds) return null;
+
+  let display = null;
+  try {
+    display = screen.getDisplayMatching(newBounds);
+  } catch {
+    display = null;
+  }
+  if (!display || !display.workArea) return null;
+
+  const area = display.workArea;
+  const width = Math.max(1, Math.round(newBounds.width || 0));
+  const height = Math.max(1, Math.round(newBounds.height || 0));
+  const x = Number.isFinite(newBounds.x) ? Math.round(newBounds.x) : area.x;
+  const y = Number.isFinite(newBounds.y) ? Math.round(newBounds.y) : area.y;
+
+  // 动态基准：按当前屏的缩放比例换算不可见边框厚度（四舍五入防半像素模糊）
+  const dyn = dynamicBorderOffset();
+
+  const nearLeft = x - area.x <= SNAP_THRESHOLD;
+  const nearRight = area.x + area.width - (x + width) <= SNAP_THRESHOLD;
+  const nearTop = y - area.y <= SNAP_THRESHOLD;
+  const nearBottom = area.y + area.height - (y + height) <= SNAP_THRESHOLD;
+
+  const edges = [];
+  const target = { x, y };
+
+  // 四边分开算，公式刻意保持「一眼能看懂」的形状：
+  //   左 / 上 —— 屏幕原点减去偏移；
+  //   右 / 下 —— 屏幕宽高减窗口尺寸，再加上偏移。
+  // 所以 right / bottom 的数值越大，窗口越往外推（补缝隙）；left / top
+  // 的数值越大，越往外切（要拉回来就调小）。
+  // 控制台「吸附微调」滑块：正值整体外推、负值回缩，四边统一叠加
+  const nudge = Number.isFinite(settings.snapAdjustment) ? settings.snapAdjustment : 0;
+
+  if (nearLeft) {
+    edges.push('left');
+    target.x = area.x - dyn.x + ADJUST.left - nudge;
+  } else if (nearRight) {
+    edges.push('right');
+    target.x = area.x + area.width - width + dyn.x + ADJUST.right + nudge;
+  }
+
+  if (nearTop) {
+    edges.push('top');
+    target.y = area.y - dyn.y + ADJUST.top - nudge;
+  } else if (nearBottom) {
+    edges.push('bottom');
+    target.y = area.y + area.height - height + dyn.y + ADJUST.bottom + nudge;
+  }
+
+  if (!edges.length) return null;
+  return { edges, target };
+}
+
+/** 把边线状态推给浮窗渲染层；null / 空数组表示全部熄灭 */
+function pushSnapEdges(edges) {
+  const list = Array.isArray(edges) ? edges : [];
+  const key = list.join(',');
+  if (key === lastSnapEdges) return; // 状态没变，别刷 IPC
+  lastSnapEdges = key;
+  if (!win || win.isDestroyed()) return;
+  sendTo(win, 'snap:edges', { edges: list });
+}
+
+/** 显示 / 收起提示线；hit 为 null 表示收起 */
+function showSnapZone(hit) {
+  snapHit = hit && hit.edges && hit.edges.length ? hit : null;
+  pushSnapEdges(snapHit ? snapHit.edges : []);
+}
+
+/**
+ * 用户拖动「吸附微调」滑块时，如果窗口此刻正贴着某条边，
+ * 立刻按新数值重贴一次 —— 这样能边拖边看效果，不用反复拖窗口。
+ */
+function applySnap() {
+  const hit = snapHit;
+  snapHit = null;
+  if (!hit || !hit.target) return false;
+  if (!win || win.isDestroyed()) return false;
+
+  const target = hit.target;
+  if (!Number.isFinite(target.x) || !Number.isFinite(target.y)) return false;
+
+  let b = null;
+  try {
+    b = win.getBounds();
+  } catch {
+    return false;
+  }
+  if (!b) return false;
+
+  if (b.x === target.x && b.y === target.y) return false;
+
+  try {
+    win.setBounds({ x: target.x, y: target.y, width: b.width, height: b.height });
+    persist();
+    const d = dynamicBorderOffset();
+    console.log(
+      '[snap] 贴边 →',
+      hit.edges.join('+'),
+      target.x,
+      target.y,
+      `| scale=${d.scale} 基准=${d.dyn}px 实用=${d.x}/${d.y}px`
+    );
+  } catch (err) {
+    console.warn('[snap] 贴边失败：', err.message);
+    return false;
+  }
+  return true;
+}
+
+function reapplySnapIfAtEdge() {
+  if (!win || win.isDestroyed()) return;
+  let b = null;
+  try {
+    b = win.getBounds();
+  } catch {
+    return;
+  }
+  if (!b) return;
+
+  // computeSnap 只认 20px 内的窗口；微调后窗口可能已略微离开阈值，
+  // 所以这里按「当前值 + 微调量」放宽一点再判断。
+  const area = screen.getDisplayMatching(b).workArea;
+  const slack = SNAP_THRESHOLD + Math.abs(settings.snapAdjustment) + 12;
+  const nearEdge =
+    b.x - area.x <= slack ||
+    area.x + area.width - (b.x + b.width) <= slack ||
+    b.y - area.y <= slack ||
+    area.y + area.height - (b.y + b.height) <= slack;
+  if (!nearEdge) return;
+
+  const hit = computeSnap(b);
+  if (!hit) return;
+
+  try {
+    win.setBounds({ x: hit.target.x, y: hit.target.y, width: b.width, height: b.height });
+    persist();
+  } catch (err) {
+    console.warn('[snap] 微调重贴失败：', err.message);
+  }
+}
+
+/** 拖拽边缘时按宽度实时校正高度 */
+function enforceRatio(width) {
+  if (!win || win.isDestroyed() || !settings.ratioLocked || win.isFullScreen()) return;
+  if (ratioGuard) return;
+  if (!Number.isFinite(width) || width <= 0) return;
+
+  const w = Math.round(width);
+  const h = Math.round((w * 9) / 16) + chromeHeight;
+  const b = win.getBounds();
+  if (b.width === w && b.height === h) return;
+
+  ratioGuard = true;
+  try {
+    win.setBounds({ x: b.x, y: b.y, width: w, height: h });
+  } finally {
+    // setBounds 的 resize 事件是**异步派发**的，setTimeout(0) 可能在它之前就解锁，
+    // 于是 resize → enforceRatio → setBounds → resize 又来一轮，形成死循环
+    // （窗口高度在两个值之间横跳，webview 反复重绘，拖动发卡）。
+    // 延到 150ms 再解锁，覆盖掉这一轮派发出来的 resize。
+    setTimeout(() => {
+      ratioGuard = false;
+    }, 150);
+  }
+}
+
+/** 锁定/解锁后立刻对齐一次（内部会先重量 chromeHeight） */
+async function applyRatioLock(force = false) {
+  if (!win || win.isDestroyed()) return;
+  if (ratioApplying) return;
+  ratioGuard = false;
+  // force：沉浸模式隐藏 chrome 后内容区变高，必须强制对齐，
+  // 否则 16:9 视频会在上下留出黑边（用户没开比例锁定也一样要修）
+  if (!settings.ratioLocked && !force) return;
+
+  ratioApplying = true;
+  try {
+    await refreshChromeHeight();
+  } finally {
+    ratioApplying = false;
+  }
+  if (!win || win.isDestroyed() || (!settings.ratioLocked && !force)) return;
+
+  const [w] = win.getContentSize();
+  if (!Number.isFinite(w) || w <= 0) return;
+  /* 沉浸模式下窗口**外框**高度保持不变。
+   *
+   * 作者的设计：进沉浸只是让 #stage 铺满窗口（省掉标题栏那 66px），
+   * 视频区因此变大，窗口本身尺寸不变、位置居中。
+   *
+   * 而这里原来算的是「视频高(w*9/16) + chromeHeight」——
+   * 沉浸时 chrome 已经是 0，算出来比窗口矮 66px，
+   * 两套规则打架，窗口就一会儿高一会儿矮，位置也跟着晃。
+   *
+   * 沉浸时直接用当前外框高度：一个数都不改，位置自然也不会动。 */
+  const h = immersion
+    ? win.getBounds().height
+    : Math.round((w * 9) / 16) + chromeHeight;
+  diag.log('ratio', {
+    phase: 'apply',
+    locked: settings.ratioLocked,
+    content: win.getContentSize(),
+    bounds: win.getBounds(),
+    chromeHeight,
+    target: [w, h]
+  });
+
+  ratioGuard = true;
+  try {
+    /* 用 setBounds 而不是 setContentSize。
+     *
+     * setContentSize 只保证「内容区」是给定尺寸，外框会向**右下**扩出去，
+     * 系统于是把窗口左上角往上推 —— 进出沉浸时 chrome 高度从 66 变成 0，
+     * 窗口就整体下移。
+     *
+     * 位置优先取「进入沉浸前记下的原始位置」：退出沉浸时窗口刚被
+     * restoreImmersionWindow 摆回原位，但如果这里读 cur.y，读到的可能
+     * 已经是本函数上一轮改动后的值，一帧一帧累积就会往下漂。
+     * 只有确实没有记录时才退回当前位置。 */
+    const anchor = immersionBounds || restoredImmersionBounds || win.getBounds();
+    const cur = win.getBounds();
+    const inner = win.getContentSize();
+    const frameW = Math.max(0, cur.width - inner[0]);
+    const frameH = Math.max(0, cur.height - inner[1]);
+
+    /* 沉浸模式：位置和尺寸完全按作者 fitImmersionWindow 的规则算，
+     * 两个函数算出同一个结果，谁先谁后都一样，不会互相打架。
+     *
+     * 之前这里锁的是窗口左上角，而 fitImmersionWindow 把窗口居中 ——
+     * 两个规则轮番 setBounds，窗口就一会儿左上、一会儿居中，
+     * 位置和高度一起晃。 */
+    if (immersion) {
+      const placed = immersionPlacement();
+      if (placed) win.setBounds(placed);
+    } else {
+      const x = Number.isFinite(anchor.x) ? anchor.x : cur.x;
+      const y = Number.isFinite(anchor.y) ? anchor.y : cur.y;
+      /* 只设一次。
+       * 以前这里还有「高度 +1 再减回来」的抖动，目的是让 Chromium 重新布局。
+       * 但窗口贴屏幕底部时，高度 +1 会让 Windows 把窗口往上顶以保证底边
+       * 不出屏，等高度减回来时却不还原 —— 净上移（用户实际遇到的症状）。
+       * Chromium 的 webview 布局在尺寸变化时会自动重排，不需要骗它。 */
+      win.setBounds({
+        x,
+        y,
+        width: Math.round(w) + frameW,
+        height: Math.round(h) + frameH
+      });
+    }
+  } finally {
+    /* 延到 150ms 再解锁：setBounds 派发的 resize 是异步的，
+     * 立刻解锁会让 resize → enforceRatio → setBounds → resize 死循环。 */
+    setTimeout(() => {
+      ratioGuard = false;
+    }, 150);
+  }
+}
+
+function setRatioLocked(on) {
+  settings.ratioLocked = !!on;
+  persist();
+  applyRatioLock();
+  broadcast('settings:changed', settings);
 }
 
 function sameWindowBounds(first, second) {
@@ -1961,6 +2357,16 @@ function registerIpc() {
       settings.hoverFadeEnabled = patch.hoverFadeEnabled;
       syncHoverFade();
       notifyFloatState();
+    }
+    /* 比例锁定 / 贴边吸附 */
+    if (patch.ratioLocked !== undefined) setRatioLocked(!!patch.ratioLocked);
+    if (patch.snapAdjustment !== undefined) {
+      const v = Number(patch.snapAdjustment);
+      if (Number.isFinite(v)) {
+        settings.snapAdjustment = Math.max(-20, Math.min(20, v));
+        // 改完微调量要立刻重算一次，否则要等下次拖动才生效
+        reapplySnapIfAtEdge();
+      }
     }
     if (playbackChanged || patch.holdPlaybackRate !== undefined) publishPlaybackSettings();
     // 自动连播 / 手动切 P 只带 lastPart：页码和时间要一起刷新，
