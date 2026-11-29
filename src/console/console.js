@@ -440,6 +440,13 @@ function fillSettings(settings) {
   renderGamepadDevices(settings);
   $('setImmersion').checked = state.immersion;
   $('setHoverFade').checked = settings.hoverFadeEnabled !== false;
+  $('setGreenArc').checked = settings.enableVisionGreenArc === true;
+  $('setCloseToTray').checked = settings.closeToTray !== false;
+  $('setAvoidHide').checked = settings.avoidHideEnabled !== false;
+  $('setCombatFade').checked = settings.combatFadeEnabled !== false;
+  setRange('setAvoidHold', 'avoidHoldVal', settings.avoidHideHold, 4, 's');
+  setRange('setCombatOpacity', 'combatOpacityVal', settings.combatOpacity, 75, '%');
+  $('setTrayClickFloat').checked = settings.trayClickAction === 'float';
   const holdRate = Number(settings.holdPlaybackRate);
   $('setHoldRate').value = String(HOLD_RATES.includes(holdRate) ? holdRate : 2);
   renderPlaybackHints();
@@ -477,6 +484,25 @@ function wireSettings() {
     const enabled = event.target.checked;
     state.boot.settings.hoverFadeEnabled = enabled;
     window.api.save({ hoverFadeEnabled: enabled });
+  });
+  const saveSwitch = (id, key) => {
+    $(id).addEventListener('change', (event) => {
+      const on = event.target.checked;
+      state.boot.settings[key] = on;
+      window.api.save({ [key]: on });
+    });
+  };
+  saveSwitch('setGreenArc', 'enableVisionGreenArc');
+  saveSwitch('setCloseToTray', 'closeToTray');
+  saveSwitch('setAvoidHide', 'avoidHideEnabled');
+  saveSwitch('setCombatFade', 'combatFadeEnabled');
+  bindStyleRange('setAvoidHold', 'avoidHoldVal', 's', (v) => ({ avoidHideHold: v }));
+  bindStyleRange('setCombatOpacity', 'combatOpacityVal', '%', (v) => ({ combatOpacity: v }));
+  $('setTrayClickFloat').addEventListener('change', (event) => {
+    const action = event.target.checked ? 'float' : 'launcher';
+    state.boot.settings.trayClickAction = action;
+    window.api.save({ trayClickAction: action });
+    toast(event.target.checked ? '托盘单击切换浮窗' : '托盘单击显示启动器');
   });
   $('setHoldRate').addEventListener('change', (event) => {
     const holdRate = Number(event.target.value);
@@ -1049,4 +1075,39 @@ function toast(text, bad) {
   el.classList.add('show');
   clearTimeout(state.toastTimer);
   state.toastTimer = setTimeout(() => el.classList.remove('show'), 4200);
+}
+
+/** 把范围控件的值写进去，同时刷新右侧数值 */
+function setRange(id, valId, value, fallback, suffix) {
+  const el = $(id);
+  if (!el) return;
+  const v = Number.isFinite(Number(value)) ? Number(value) : fallback;
+  el.value = String(v);
+  const label = $(valId);
+  if (label) label.textContent = `${v}${suffix}`;
+  // 设完值必须重画填充条，否则蓝色那段还停在旧位置
+  paintRange(el);
+}
+
+/**
+ * 绑定一个字幕/弹幕外观滑块：拖动时实时下发，松手才落盘。
+ *
+ * 用 input 事件做实时预览、change 事件做持久化，避免拖动过程中
+ * 每一帧都写一次 settings.json。
+ */
+function bindStyleRange(id, valId, suffix, makePatch) {
+  const el = $(id);
+  if (!el) return;
+  const label = $(valId);
+  const paint = () => {
+    if (label) label.textContent = `${el.value}${suffix}`;
+  };
+  el.addEventListener('input', () => {
+    paint();
+    window.api.save(makePatch(Number(el.value)));
+  });
+  el.addEventListener('change', () => {
+    paint();
+    window.api.save(makePatch(Number(el.value)));
+  });
 }
