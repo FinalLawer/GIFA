@@ -253,7 +253,7 @@ function renderLayoutSelect() {
   }));
   select.value = bearing.activeLayoutId;
   select.title = `视频小地图布局：${currentLayout().name}`;
-  select.classList.toggle('hidden', !bearing.enabled || bearing.layouts.length < 2);
+  select.classList.toggle('hidden', (!bearing.enabled && !bearing.viewEnabled) || bearing.layouts.length < 2);
 }
 
 function matchesCurrentLayout(payload) {
@@ -266,7 +266,9 @@ function syncBearingToGuest() {
   const layout = currentLayout();
   sendPlayer({
     cmd: 'bearing',
-    on: !!bearing.enabled,
+    on: !!(bearing.enabled || bearing.viewEnabled),
+    arrowEnabled: !!bearing.enabled,
+    viewEnabled: bearing.viewEnabled === true,
     roi: layout?.roi || null,
     layoutId: layout?.id,
     revision: layout?.revision,
@@ -284,7 +286,8 @@ function resetLayoutHint() {
 }
 
 function onGuestBearing(payload) {
-  if (!state.guestReady || !state.boot.settings.bearing.enabled || !matchesCurrentLayout(payload)) return;
+  const bearing = state.boot.settings.bearing;
+  if (!state.guestReady || !(bearing.enabled || bearing.viewEnabled) || !matchesCurrentLayout(payload)) return;
   const hasAngle = typeof payload.angle === 'number';
   const hasView = typeof payload.view === 'number';
   if (payload.clear || hasAngle || hasView || payload.mapMissing === false) {
@@ -774,9 +777,9 @@ function wireUi() {
     if (!next) return;
     const previous = state.boot.settings.bearing;
     state.boot.settings = next;
-    if (previous.activeLayoutId !== next.bearing.activeLayoutId || !next.bearing.enabled) resetLayoutHint();
+    if (previous.activeLayoutId !== next.bearing.activeLayoutId || !(next.bearing.enabled || next.bearing.viewEnabled)) resetLayoutHint();
     if (calib.target?.op === 'calibrate' && calib.target.id !== next.bearing.activeLayoutId) closeCalib();
-    if (previous.activeLayoutId !== next.bearing.activeLayoutId || previous.enabled !== next.bearing.enabled ||
+    if (previous.activeLayoutId !== next.bearing.activeLayoutId || previous.enabled !== next.bearing.enabled || previous.viewEnabled !== next.bearing.viewEnabled ||
         JSON.stringify(previous.layouts) !== JSON.stringify(next.bearing.layouts)) renderLayoutSelect();
     syncBearingToGuest();
   });
@@ -975,6 +978,8 @@ function wireHotkeys() {
 function prettify(acc) {
   if (!acc) return '未设置';
   // 鼠标侧键单独映射，别让后续的 Left/Right 替换把它搅乱
+  if (/^RMB\+Mouse4$/i.test(acc)) return '右键＋侧键 ◀';
+  if (/^RMB\+Mouse5$/i.test(acc)) return '右键＋侧键 ▶';
   if (/^Mouse4$/i.test(acc)) return '鼠标侧键 ◀';
   if (/^Mouse5$/i.test(acc)) return '鼠标侧键 ▶';
   return String(acc)

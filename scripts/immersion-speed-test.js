@@ -260,6 +260,8 @@ function createHarness(options = {}) {
     'let win = initialWindow;',
     'let consoleWin = initialLauncher;',
     'let overlayWin = null;',
+    'let launcherTray;',
+    'let mediaOverlayPlayback;',
     'let overlayReleaseTimer = null;',
     'let overlayPlacing = false;',
     'let lastBearing = null;',
@@ -282,7 +284,7 @@ function createHarness(options = {}) {
       'settingsFile', 'flushSettings', 'persist', 'playbackSettings', 'updatePlaybackSettings',
       'isPlaybackGuest', 'isPlaybackMessage', 'playbackState', 'guestPlaybackSettings',
       'publishPlaybackSettings', 'showNotice', 'cyclePlaybackRate', 'setHoldSpeed', 'cancelTemporarySpeed',
-      'attachPlaybackGuest', 'applyPin', 'createWindow', 'sendTo', 'broadcast', 'floatState', 'notifyFloatState',
+      'attachPlaybackGuest', 'applyPin', 'createWindow', 'sendTo', 'broadcast', 'floatState', 'notifyFloatState', 'syncFloatVisibility',
       'applyWindowPresentation', 'updateHoverFade', 'syncHoverFade', 'sameWindowBounds', 'fitImmersionPosition', 'fitImmersionWindow',
       'restoreImmersionWindow', 'syncImmersionBoundsAfterRestore', 'setImmersion', 'registerIpc',
       'clearBearingOverlay', 'overlaySize', 'overlayBounds', 'createOverlay', 'showOverlay', 'setOverlayPlacing', 'setBearingEnabled'
@@ -1001,6 +1003,7 @@ check('cancelTemporarySpeed 同时恢复倍率和取消 hook 的 held 状态', (
 check('方位显示已开启时，手动启动跟跑自动显示叠加层并补发首个方向', () => {
   const harness = createHarness({ withWindow: false });
   harness.getSettings().bearing.enabled = true;
+  harness.getSettings().bearing.viewEnabled = true;
   harness.registerIpc();
   assert.equal(harness.getOverlay(), null);
   harness.action('start-float');
@@ -1091,7 +1094,7 @@ check('关闭方位后释放闲置窗口，重新启用后只补发当前方向'
   assert.equal(harness.getOverlay(), null);
   harness.invoke('overlay:enable', true);
   const fresh = harness.getOverlay();
-  const latest = { layoutId: layout.id, revision: layout.revision, view: 215 };
+  const latest = { layoutId: layout.id, revision: layout.revision, angle: 215 };
   harness.send('overlay:bearing', sender, latest);
   fresh.finishLoad();
   assert.equal(fresh.isVisible(), true);

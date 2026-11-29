@@ -1,5 +1,7 @@
 'use strict';
 
+const RMB_PART = /(?:^|\+)\s*RMB\s*(?:\+|$)/i;
+const RMB_SIDE_KEY = /^RMB\s*\+\s*Mouse([45])$/i;
 const MODIFIER_ORDER = ['Ctrl', 'Alt', 'Shift', 'Super'];
 const MODIFIER_ALIASES = new Map([
   ['ctrl', 'Ctrl'],
@@ -52,6 +54,11 @@ function normalizeAccelerator(value) {
   if (typeof value !== 'string') return '';
   const accelerator = value.trim();
   if (!accelerator) return '';
+
+  if (RMB_PART.test(accelerator)) {
+    const mouse = RMB_SIDE_KEY.exec(accelerator);
+    return mouse ? `RMB+Mouse${mouse[1]}` : '';
+  }
 
   const parts = accelerator === '+' ? ['Plus'] : accelerator.split('+').map((part) => part.trim());
   if (parts.length > 1 && parts.at(-1) === '' && parts.at(-2) === '') {
@@ -142,4 +149,4 @@ function prepareHotkeyUpdate(previous, patch) {
   return { hotkeys, rejected: [], swapped: [...swappedActions] };
 }
 
-module.exports = { normalizeAccelerator, mergeHotkeys, prepareHotkeyUpdate };
+module.exports = { normalizeAccelerator, mergeHotkeys, prepareHotkeyUpdate, RMB_PART, RMB_SIDE_KEY };

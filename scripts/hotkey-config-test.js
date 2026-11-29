@@ -40,6 +40,15 @@ check('字母、方向、Escape、Return 和鼠标侧键规范化', () => {
   assert.equal(normalizeAccelerator('ctrl+pageup'), 'Ctrl+PageUp');
 });
 
+check('RMB 仅能作为 Mouse4/5 的前缀，支持空格和大小写', () => {
+  assert.equal(normalizeAccelerator('rmb+moUse4'), 'RMB+Mouse4');
+  assert.equal(normalizeAccelerator(' RMB + mouse5 '), 'RMB+Mouse5');
+  for (const invalid of ['RMB', 'RMB+', '+RMB', 'RMB+Mouse6', 'RMB+Ctrl', 'RMB+Ctrl+Mouse4',
+    'Ctrl+RMB+Mouse5', 'Mouse5+RMB', 'RMB+RMB+Mouse5', 'RMB++Mouse4', 'RMB+Mouse4+']) {
+    assert.equal(normalizeAccelerator(invalid), '', invalid);
+  }
+});
+
 check('F1 至 F24 规范化，未知主键保留供运行时校验', () => {
   for (let number = 1; number <= 24; number += 1) {
     assert.equal(normalizeAccelerator('alt+f' + number), 'Alt+F' + number);
@@ -97,6 +106,19 @@ check('重排后的物理组合也会互换', () => {
   assert.deepEqual(prepareHotkeyUpdate({ first: 'Escape', second: 'mOuSe4' }, { first: 'mouse4' }), {
     hotkeys: { first: 'Mouse4', second: 'Esc' }, rejected: [], swapped: ['second']
   });
+});
+
+check('带右键和裸侧键各自占用，大小写等价的右键组合仍可互换', () => {
+  const previous = { first: 'Mouse4', second: 'rmb+mouse4', third: 'J' };
+  assert.deepEqual(prepareHotkeyUpdate(previous, { third: ' RMB + MOUSE4 ' }), {
+    hotkeys: { first: 'Mouse4', second: 'J', third: 'RMB+Mouse4' }, rejected: [], swapped: ['second']
+  });
+  assert.deepEqual(prepareHotkeyUpdate(previous, { first: 'RMB+Ctrl+Mouse5' }), {
+    hotkeys: { first: 'Mouse4', second: 'RMB+Mouse4', third: 'J' }, rejected: [], swapped: []
+  });
+  assert.deepEqual(mergeHotkeys({ first: 'Mouse4', second: 'RMB+Mouse4', third: 'RMB+Mouse5' }, {
+    third: 'rmb + mouse4'
+  }), { first: 'Mouse4', second: '', third: 'RMB+Mouse4' });
 });
 
 check('双向显式互换均成功，不列为隐式互换且不依赖请求顺序', () => {

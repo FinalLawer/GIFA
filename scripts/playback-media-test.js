@@ -552,6 +552,7 @@ function loadImmersionHarness(host, screen, sourceDir, guestPlaybackSettings) {
   const listeners = new Map();
   const context = vm.createContext({
     win: host, consoleWin: null, screen, guestPlaybackSettings,
+    launcherTray: null, mediaOverlayPlayback: null,
     playbackGuest: null, playbackToken: 0, playbackGate: 0,
     immersion: false, immersionSession: 0, immersionBounds: null, immersionAspect: 0, restoredImmersionBounds: null,
     hoverFaded: false, hoverTimer: null, hoverCandidate: false, hoverCandidateAt: 0,

@@ -64,6 +64,11 @@ let pendingPlay = false;
 let lastReportedPlayback = null;
 let playbackToken = 0;
 let playbackGate = 0;
+let projectionOptions = null;
+let projectionTimer = null;
+let projectionWaiting = false;
+let projectionReadySource = '';
+let projectionLastState = '';
 const playbackUserControls = new Set();
 
 try {
@@ -72,6 +77,7 @@ try {
   playbackToken = initial && initial.token;
   videoOnly = !!(initial && initial.videoOnly);
   immersionSession = initial?.immersionSession || 0;
+  projectionOptions = initial?.projection || null;
 } catch {
   /* 旧主进程 / 测试环境没有同步设置通道时使用默认值 */
 }
@@ -231,7 +237,7 @@ function addedVideo(records) {
 const EVENTS = [
   'play', 'pause', 'timeupdate', 'durationchange', 'loadedmetadata',
   'ratechange', 'volumechange', 'ended', 'waiting', 'playing',
-  'seeking', 'seeked', 'error', 'loadeddata', 'canplay', 'emptied', 'resize'
+  'seeking', 'seeked', 'error', 'loadeddata', 'canplay', 'emptied', 'resize', 'stalled'
 ];
 
 function bind(v) {
@@ -242,6 +248,7 @@ function bind(v) {
   }
   if (video) video.removeAttribute('data-gifa-video');
   video = v;
+  projectionWaiting = false;
   if (!v) {
     if (BEARING.enabled) startBearingLoop();
     reportImmersionSize();
@@ -277,6 +284,12 @@ function onEvent(event) {
   } else if (event && (event.type === 'play' || event.type === 'playing')) {
     applyPlaybackPreferences(video);
     if (event.type === 'playing') notifyPlaybackReady(video);
+  }
+  if (event?.type === 'waiting') projectionWaiting = true;
+  if (event?.type === 'playing' || event?.type === 'emptied' ||
+      (event?.type === 'timeupdate' && !video.seeking && video.readyState >= 3)) projectionWaiting = false;
+  if (projectionOptions && event?.type !== 'timeupdate') {
+    reportProjection(['seeking', 'seeked', 'emptied', 'loadedmetadata'].includes(event?.type));
   }
   push();
 }
@@ -369,10 +382,69 @@ function snapshot() {
 
 function push(force) {
   try {
+    if (force && projectionOptions) reportProjection(false);
     ipcRenderer.sendToHost('state', snapshot());
   } catch {
     /* 页面正在卸载 */
   }
+}
+
+/* 与当前播放文档绑定的弹幕、字幕状态。启用后才读取字幕 DOM 和启动心跳。 */
+function currentSubtitleText() {
+  const text = [];
+  for (const track of video?.textTracks || []) {
+    if (track.kind !== 'subtitles' && track.kind !== 'captions') continue;
+    for (const cue of track.activeCues || []) {
+      if (typeof cue.text === 'string' && cue.text) text.push(cue.text.slice(0, 500));
+      if (text.length >= 4) break;
+    }
+    if (text.length >= 4) break;
+  }
+  if (!text.length) {
+    const rows = document.querySelectorAll([
+      '.bpx-player-subtitle-panel-text', '.bpx-player-subtitle-panel .bpx-player-subtitle-panel-item',
+      '.bilibili-player-video-subtitle-item-text', '.bilibili-player-video-subtitle .subtitle-item-text'
+    ].join(', '));
+    for (const row of rows) {
+      if (!row.getClientRects().length) continue;
+      const line = row.textContent.trim();
+      if (line) text.push(line.slice(0, 500));
+      if (text.length >= 4) break;
+    }
+  }
+  return [...new Set(text)].join('\n').slice(0, 500);
+}
+
+function reportProjection(seek = false) {
+  if (!projectionOptions || window.top !== window) return;
+  const source = video?.isConnected && !video.error ? playbackSource(video) : '';
+  // A seek can briefly lower readyState to HAVE_METADATA without replacing the media.
+  const ready = !!source && source === playbackInit.src && video.readyState >= 1 &&
+    (video.readyState >= 2 || projectionReadySource === source);
+  projectionReadySource = ready ? source : '';
+  const report = {
+    token: playbackToken,
+    url: location.href,
+    ready,
+    time: ready ? video.currentTime : 0,
+    playing: ready && !video.paused && !video.ended && !video.seeking && !projectionWaiting,
+    rate: ready ? video.playbackRate : 1,
+    ...(projectionOptions.subtitle ? { subtitleText: ready && !video.seeking ? currentSubtitleText() : '' } : {})
+  };
+  const state = JSON.stringify(report);
+  if (!seek && projectionLastState === state) return;
+  projectionLastState = state;
+  ipcRenderer.send('player:projection', { ...report, seek });
+}
+
+function setProjectionOptions(options) {
+  clearInterval(projectionTimer);
+  projectionTimer = null;
+  projectionLastState = '';
+  projectionOptions = options?.subtitle || options?.danmaku ? options : null;
+  if (!projectionOptions || window.top !== window) return;
+  reportProjection();
+  projectionTimer = setInterval(reportProjection, 250);
 }
 
 /* ------------------------------------------- 小地图朝向识别（方位标记） */
@@ -389,6 +461,8 @@ function push(force) {
  */
 const BEARING = {
   enabled: false,
+  arrowEnabled: false,
+  viewEnabled: false,
   roi: null,
   layoutId: null,
   revision: 0,
@@ -1659,25 +1733,46 @@ function tickBearing() {
     return;
   }
 
-  const { x: trimX, y: trimY } = BEARING.auto.trim;
-  let large = grabCenter(roi, 1.5, 512, trimX, trimY);
-  let small = large && cropCenterWindow(large, roi, 0.62, 320, trimX, trimY);
-  if (!small) {
-    if (trimX || trimY) large = grabCenter(roi, 1.5, 512);
-    small = (large && cropCenterWindow(large, roi)) || grabCenter(roi);
+  const { arrowEnabled, viewEnabled, auto } = BEARING;
+  const { x: trimX, y: trimY } = auto.trim;
+  const now = Date.now();
+  const playing = video && !video.paused && !video.ended;
+  const centerSampling = arrowEnabled && auto.active && playing && now < auto.deadline &&
+    now - auto.lastAttemptAt >= (auto.manual ? AC_ATTEMPT_MS : AC_BACKGROUND_ATTEMPT_MS);
+  let large = null;
+  // 大窗供扇形识别和定心使用。日常只显示红箭头时直接取中心小窗。
+  if (viewEnabled || centerSampling) {
+    large = grabCenter(roi, 1.5, 512, trimX, trimY);
+    if (!large && (trimX || trimY)) large = grabCenter(roi, 1.5, 512);
+  }
+  let small = null;
+  if (arrowEnabled) {
+    small = large && cropCenterWindow(large, roi, 0.62, 320, trimX, trimY);
+    if (!small) small = grabCenter(roi, 0.62, 320, trimX, trimY);
+    if (!small && (trimX || trimY)) small = grabCenter(roi);
   }
 
   const seen = small && analyzeArrowWithRecovery(small.img, small.size, small.step);
   const best = seen?.valid ? { ...seen, size: small.size } : null;
-  const candidate = large && analyzeConeWithRecovery(large.img, large.size, large.step);
+  const candidate = viewEnabled && large && analyzeConeWithRecovery(large.img, large.size, large.step);
   const mapPresent = !!best || (candidate?.cyanFrac || 0) >= MAP_CYAN_FRAC_MIN;
   const cone = mapPresent && candidate?.valid ? { ...candidate, size: large.size } : null;
-  const now = Date.now();
-  const playing = video && !video.paused && !video.ended;
-  if (BEARING.centerPending && large && mapPresent && playing) beginAutoCenter(now, false);
-  if (BEARING.auto.active) autoCenterStep(roi, large, mapPresent && playing, now);
+  // 定心也能用小窗里的青色像素开始尝试，不依赖绿弧识别成功。
+  const canCenter = playing && (mapPresent || seen?.cyans >= 12);
+  if (arrowEnabled && BEARING.centerPending && canCenter) beginAutoCenter(now, false);
+  if (arrowEnabled && BEARING.auto.active) autoCenterStep(roi, large, canCenter, now);
 
-  const view = updateView(cone, now, mapPresent);
+  const view = viewEnabled ? updateView(cone, now, mapPresent) : null;
+  if (!arrowEnabled) {
+    // 只开绿弧时不执行箭头分析、自动定心或箭头滤波。
+    const moved = view && (BEARING.view.sent < 0 || Math.abs(angDiff(view.deg, BEARING.view.sent)) > 1.5);
+    if (BEARING.mapReportedMissing === !mapPresent && !moved && (!view || now - BEARING.lastSentAt < 250)) return;
+    BEARING.mapReportedMissing = !mapPresent;
+    BEARING.lastSentAt = now;
+    BEARING.view.sent = view ? view.deg : -1;
+    sendBearing({ ok: !!view, mapMissing: !mapPresent, ...viewPayload(view, cone) });
+    return;
+  }
 
   if (!best) {
     // 只在第一次失配时打一行日志，避免每帧刷屏
@@ -2045,20 +2140,11 @@ function autoCenterStep(roi, big, mapPresent, now) {
  */
 function startBearingLoop() {
   stopBearingLoop();
-  BEARING.raw.length = 0;
-  BEARING.smooth = -1;
-  BEARING.ab.theta = -1;
-  BEARING.ab.omega = 0;
-  BEARING.ab.suspect = 0;
-  BEARING.lastAngle = -1;
-  BEARING.logged = false;
-  BEARING.invalidSince = 0;
-  BEARING.reportedValid = null;
+  resetBearingArrow();
+  resetBearingView();
   BEARING.mapReportedMissing = false;
-  BEARING.explained = false;
-  Object.assign(BEARING.view, { theta: -1, sent: -1, conf: 0, src: '', pending: -1, t: 0 });
-  resetAutoCenter('识别循环重新开始');
-  BEARING.centerPending = !!BEARING.roi && BEARING.autoCenter;
+  BEARING.lastSentAt = 0;
+  BEARING.centerPending = !!BEARING.roi && BEARING.arrowEnabled && BEARING.autoCenter;
   sendBearing({ clear: true });
 
   const v = video;
@@ -2109,6 +2195,8 @@ try {
   globalThis.__bearing = {
     state: () => ({
       enabled: BEARING.enabled,
+      arrowEnabled: BEARING.arrowEnabled,
+      viewEnabled: BEARING.viewEnabled,
       loopKind: BEARING.loopKind,
       roi: BEARING.roi,
       layoutId: BEARING.layoutId,
@@ -2522,20 +2610,66 @@ function videoRectInfo() {
   };
 }
 
+function resetBearingArrow() {
+  BEARING.raw.length = 0;
+  BEARING.smooth = -1;
+  Object.assign(BEARING.ab, { theta: -1, omega: 0, t: 0, suspect: 0 });
+  BEARING.lastAngle = -1;
+  BEARING.logged = false;
+  BEARING.invalidSince = 0;
+  BEARING.reportedValid = null;
+  BEARING.explained = false;
+  resetAutoCenter('识别状态变化');
+  if (!BEARING.arrowEnabled) {
+    BEARING.mask = null;
+    BEARING.lbl = null;
+    BEARING.stack = null;
+  }
+}
+
+function resetBearingView() {
+  Object.assign(BEARING.view, { theta: -1, sent: -1, conf: 0, src: '', pending: -1, t: 0 });
+}
+
 function setBearing(config = {}) {
   if (config.on !== undefined) {
-    const changed = BEARING.enabled !== !!config.on || BEARING.layoutId !== config.layoutId || BEARING.revision !== config.revision;
-    if (changed) {
-      resetAutoCenter('布局或显示状态变化');
-      const roi = config.roi;
-      BEARING.roi = roi && [roi.cx, roi.cy, roi.r].every(Number.isFinite) ? roi : null;
-      BEARING.layoutId = config.layoutId;
-      BEARING.revision = config.revision;
-      BEARING.autoCenter = !!config.autoCenter;
-      BEARING.enabled = !!config.on;
-      if (!BEARING.enabled) stopBearingLoop();
-      else if (video) startBearingLoop();
+    // 诊断工具旧参数只有 on，保持两个识别通道同时打开的语义。
+    const arrowEnabled = !!config.on && config.arrowEnabled !== false;
+    const viewEnabled = !!config.on && config.viewEnabled !== false;
+    const enabled = arrowEnabled || viewEnabled;
+    const modeChanged = BEARING.enabled !== enabled;
+    const layoutChanged = BEARING.layoutId !== config.layoutId || BEARING.revision !== config.revision;
+    const arrowChanged = BEARING.arrowEnabled !== arrowEnabled;
+    const viewChanged = BEARING.viewEnabled !== viewEnabled;
+    const roi = config.roi;
+    BEARING.roi = roi && [roi.cx, roi.cy, roi.r].every(Number.isFinite) ? roi : null;
+    BEARING.layoutId = config.layoutId;
+    BEARING.revision = config.revision;
+    BEARING.autoCenter = !!config.autoCenter;
+    BEARING.enabled = enabled;
+    BEARING.arrowEnabled = arrowEnabled;
+    BEARING.viewEnabled = viewEnabled;
+
+    if (!enabled && (modeChanged || arrowChanged || viewChanged)) {
+      stopBearingLoop();
+      resetBearingArrow();
+      resetBearingView();
+      BEARING.centerPending = false;
+      BEARING.canvas = null;
+      BEARING.ctx = null;
+    } else if (enabled && (modeChanged || layoutChanged)) {
+      if (video) startBearingLoop();
       else bind(pickVideo());
+    } else if (enabled) {
+      if (arrowChanged) {
+        resetBearingArrow();
+        BEARING.centerPending = !!BEARING.roi && arrowEnabled && BEARING.autoCenter;
+      }
+      if (viewChanged) resetBearingView();
+    }
+    if (enabled && (modeChanged || layoutChanged || arrowChanged || viewChanged) && video?.paused && video.readyState >= 2) {
+      // 暂停时没有连续的帧回调，切换开关只补识别一次当前帧。
+      tickBearing();
     }
   }
 
@@ -2592,6 +2726,10 @@ function apply(msg) {
   // 偏好与播放请求不能因为 <video> 尚未创建而丢弃。
   if (msg.cmd === 'preferences') {
     applyIncomingPlaybackPreferences(msg);
+    return;
+  }
+  if (msg.cmd === 'projection') {
+    if (msg.token === playbackToken) setProjectionOptions(msg.options);
     return;
   }
   if (msg.cmd === 'presentation') {
@@ -2778,6 +2916,7 @@ function expandPlayer() {
 
 function boot() {
   bind(pickVideo());
+  if (projectionOptions) setProjectionOptions(projectionOptions);
   if (videoOnly) setVideoOnly(true);
   if (cleanOn) setClean(cleanOn);
 

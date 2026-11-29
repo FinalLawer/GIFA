@@ -45,7 +45,7 @@ function grab(src, name) {
 }
 
 /** 用 mock 窗口跑一次 createConsole，返回它的 closed 回调 */
-function harness({ withVideo = true, destroyThrows = false } = {}) {
+function harness({ withVideo = true, destroyThrows = false, toTray = false, trayReady = true, preparing = false, quitting = false } = {}) {
   const calls = [];
   const events = {};
   const mkWindow = (kind) => {
@@ -67,6 +67,7 @@ function harness({ withVideo = true, destroyThrows = false } = {}) {
     isMinimized: () => false,
     restore: () => {},
     show: () => {},
+    hide: () => calls.push('hide:launcher'),
     focus: () => {}
   };
   const deps = {
@@ -81,6 +82,11 @@ function harness({ withVideo = true, destroyThrows = false } = {}) {
     notifyFloatState: () => {},
     hookHotkeys: { rearm: () => {} },
     app: { quit: () => calls.push('app.quit') },
+    updates: { isPreparing: () => preparing },
+    launcherTray: { ensure: () => { calls.push('tray:ensure'); return trayReady; } },
+    mediaOverlayPlayback: { dispose: () => calls.push('media:dispose') },
+    cancelTemporarySpeed: () => calls.push('speed:cancel'),
+    toTray, quitting,
     process: { platform: 'win32' },
     __dirname: ROOT,
     events,
@@ -92,7 +98,11 @@ function harness({ withVideo = true, destroyThrows = false } = {}) {
     let overlayWin = deps.overlayWin;
     let loginWin = deps.loginWin;
     let discWin = deps.discWin;
-    let quittingFromConsole = false;
+    let quittingFromConsole = deps.quitting;
+    let typingInField = true;
+    let capturingHotkey = true;
+    const { updates, launcherTray, mediaOverlayPlayback, cancelTemporarySpeed } = deps;
+    const settings = { closeToTray: deps.toTray };
     const screen = deps.screen;
     const consoleBounds = deps.consoleBounds;
     const BrowserWindow = deps.BrowserWindow;
@@ -105,6 +115,7 @@ function harness({ withVideo = true, destroyThrows = false } = {}) {
     ${grab(mainSrc, 'createConsole')}
     createConsole();
     return {
+      close: () => deps.events.close({ preventDefault: () => deps.calls.push('preventDefault') }),
       closed: deps.events.closed,
       consoleWinNull: () => consoleWin === null,
       quitting: () => quittingFromConsole
@@ -162,6 +173,26 @@ console.log('\n--- 5. 界面文字删减 ---');
 {
   check('左下角提示已删', html.includes('关掉本窗口不影响浮窗'), false);
   check('加权平均那行已删', html.includes('任何加权平均'), false);
+}
+
+console.log('\n--- 6. 托盘仅在入口就绪、未更新且未退出时拦截关闭 ---');
+{
+  const available = harness({ toTray: true });
+  available.close();
+  check('入口成功后隐藏启动器、取消临时输入状态', available.calls,
+    ['tray:ensure', 'preventDefault', 'hide:launcher', 'speed:cancel']);
+  check('启动器实例继续存在', available.consoleWinNull(), false);
+  const failed = harness({ toTray: true, trayReady: false });
+  failed.close();
+  check('托盘失败时允许窗口正常关闭', failed.calls, ['tray:ensure']);
+  failed.closed();
+  check('正常关闭释放弹幕字幕层', failed.calls.includes('media:dispose'), true);
+  const installing = harness({ toTray: true, preparing: true });
+  installing.close();
+  check('准备安装时阻止关闭窗口', installing.calls, ['preventDefault']);
+  const quitting = harness({ toTray: true, quitting: true });
+  quitting.close();
+  check('真正退出时绕过托盘处理', quitting.calls, []);
 }
 
 console.log(`\n结果：${pass} PASS / ${fail} FAIL`);

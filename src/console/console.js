@@ -440,6 +440,18 @@ function fillSettings(settings) {
   renderGamepadDevices(settings);
   $('setImmersion').checked = state.immersion;
   $('setHoverFade').checked = settings.hoverFadeEnabled !== false;
+  $('setCloseToTray').checked = settings.closeToTray !== false;
+  $('setDanmaku').checked = settings.enableDanmakuProjection === true;
+  $('setSubtitle').checked = settings.enableSubtitleSprite === true;
+  for (const [input, label, value] of [
+    ['setDanmakuOpacity', 'danmakuOpacityVal', settings.danmakuOpacity ?? 80],
+    ['setDanmakuScale', 'danmakuScaleVal', settings.danmakuScale ?? 100]
+  ]) {
+    $(input).value = String(value);
+    $(input).disabled = !$('setDanmaku').checked;
+    $(label).textContent = `${value}%`;
+    paintRange($(input));
+  }
   const holdRate = Number(settings.holdPlaybackRate);
   $('setHoldRate').value = String(HOLD_RATES.includes(holdRate) ? holdRate : 2);
   renderPlaybackHints();
@@ -456,6 +468,7 @@ function fillSettings(settings) {
 
   const b = settings.bearing || {};
   $('setBearing').checked = !!b.enabled;
+  $('setBearingView').checked = b.viewEnabled === true;
   $('setBearingSize').value = String(b.radius ?? 110);
   $('sizeVal').textContent = String(b.radius ?? 110);
 
@@ -478,6 +491,27 @@ function wireSettings() {
     state.boot.settings.hoverFadeEnabled = enabled;
     window.api.save({ hoverFadeEnabled: enabled });
   });
+  for (const [id, key] of [
+    ['setCloseToTray', 'closeToTray'],
+    ['setDanmaku', 'enableDanmakuProjection'],
+    ['setSubtitle', 'enableSubtitleSprite']
+  ]) {
+    $(id).addEventListener('change', async (event) => {
+      try {
+        await window.api.save({ [key]: event.target.checked });
+      } catch {
+        fillSettings(state.boot.settings);
+        toast('设置未保存，请重试', true);
+      }
+    });
+  }
+  for (const [input, label, key] of [
+    ['setDanmakuOpacity', 'danmakuOpacityVal', 'danmakuOpacity'],
+    ['setDanmakuScale', 'danmakuScaleVal', 'danmakuScale']
+  ]) {
+    $(input).addEventListener('input', (event) => { $(label).textContent = `${event.target.value}%`; });
+    $(input).addEventListener('change', (event) => { window.api.save({ [key]: Number(event.target.value) }); });
+  }
   $('setHoldRate').addEventListener('change', (event) => {
     const holdRate = Number(event.target.value);
     if (!HOLD_RATES.includes(holdRate)) return;
@@ -577,13 +611,17 @@ async function startLayoutCalibration(command) {
 }
 
 function wireBearing() {
-  $('setBearing').addEventListener('change', async (event) => {
-    const on = event.target.checked;
-    state.boot.settings.bearing = await window.api.overlayEnable(on);
-    if (on) toast(`已开启方位箭头 · ${currentLayout().name}`);
-    fillSettings(state.boot.settings);
-    await syncPlaceButton();
-  });
+  for (const [id, indicator] of [['setBearing', 'arrow'], ['setBearingView', 'view']]) {
+    $(id).addEventListener('change', async (event) => {
+      try {
+        await window.api.overlayEnable(event.target.checked, indicator);
+        await syncPlaceButton();
+      } catch {
+        fillSettings(state.boot.settings);
+        toast('方位开关未保存，请重试', true);
+      }
+    });
+  }
 
   $('setBearingSize').addEventListener('input', (e) => {
     const v = Number(e.target.value);
@@ -634,8 +672,9 @@ function wireBearing() {
   });
 
   $('btnPlace').addEventListener('click', async () => {
-    if (!state.boot.settings.bearing.enabled) {
-      toast('先打开「显示方位箭头」', true);
+    const { enabled, viewEnabled } = state.boot.settings.bearing;
+    if (!enabled && !viewEnabled) {
+      toast('先打开方位箭头或绿弧', true);
       return;
     }
     // 关键：不传参数，让主进程按当前状态切换。
@@ -887,13 +926,15 @@ function captureHotkey(kbd, key) {
   window.api.capturing(true);
 
   kbd.classList.add('capturing');
-  kbd.textContent = '按键位或鼠标侧键…';
+  kbd.textContent = '按键位或右键＋侧键…';
 
   const cleanup = () => {
     window.api.capturing(false);
     kbd.classList.remove('capturing');
     document.removeEventListener('keydown', onKey, true);
     document.removeEventListener('mousedown', onMouse, true);
+    document.removeEventListener('contextmenu', onContextMenu, true);
+    window.removeEventListener('blur', cancelCapture);
     if (activeCapture === cleanup) activeCapture = null;
   };
 
@@ -943,12 +984,20 @@ function captureHotkey(kbd, key) {
     if (e.button !== 3 && e.button !== 4) return;
     e.preventDefault();
     e.stopPropagation();
-    await commit(`Mouse${e.button + 1}`);
+    const prefix = (e.buttons & 2) ? 'RMB+' : '';
+    await commit(`${prefix}Mouse${e.button + 1}`);
   };
 
+  const onContextMenu = (e) => e.preventDefault();
+  const cancelCapture = () => {
+    cleanup();
+    renderHotkeys();
+  };
   activeCapture = cleanup;
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('mousedown', onMouse, true);
+  document.addEventListener('contextmenu', onContextMenu, true);
+  window.addEventListener('blur', cancelCapture);
 }
 
 function reportFailed(failed, focusKey) {
@@ -1009,6 +1058,8 @@ function keyName(e) {
 
 function prettify(acc) {
   if (!acc) return '未设置';
+  if (/^RMB\+Mouse4$/i.test(acc)) return '右键＋侧键 ◀';
+  if (/^RMB\+Mouse5$/i.test(acc)) return '右键＋侧键 ▶';
   if (/^Mouse4$/i.test(acc)) return '鼠标侧键 ◀';
   if (/^Mouse5$/i.test(acc)) return '鼠标侧键 ▶';
   return String(acc)

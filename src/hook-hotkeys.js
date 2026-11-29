@@ -1,7 +1,9 @@
 'use strict';
 
+const { RMB_PART, RMB_SIDE_KEY } = require('./hotkey-config');
+
 /**
- * 系统级热键钩子（鼠标侧键 + 单键 + 倍速动作）。
+ * 系统级热键钩子（鼠标侧键及右键组合 + 单键 + 倍速动作）。
  *
  * 为什么不用 Electron 的 globalShortcut 处理这两类：
  *
@@ -33,7 +35,7 @@ const MODIFIER_KEYS = {
 };
 
 /** uiohook 的 button 编码：1=左 2=右 3=中 4=侧键后退 5=侧键前进 */
-const BUTTON_OF = { Mouse4: 4, Mouse5: 5 };
+const RIGHT_MOUSE_TOKEN = 'mouse:2';
 
 /** Electron 加速器名 → uiohook 键名（其余同名直接用） */
 const KEY_ALIAS = {
@@ -90,11 +92,12 @@ function load() {
   return available;
 }
 
-/** 该加速器是否归钩子管：倍速动作、鼠标侧键或不带修饰键的单键 */
+/** 该加速器是否归钩子管：倍速动作、右键组合或不带修饰键的单键（含侧键） */
 function isHookAccelerator(acc, action) {
-  const accelerator = String(acc || '').trim();
+  if (typeof acc !== 'string') return false;
+  const accelerator = acc.trim();
   if (!accelerator) return false;
-  return HOOK_ACTIONS.has(action) || MOUSE_ACC.test(accelerator) || !accelerator.includes('+');
+  return HOOK_ACTIONS.has(action) || RMB_PART.test(accelerator) || !accelerator.includes('+');
 }
 
 /** 单键 → uiohook keycode；认不出来返回 0 */
@@ -122,6 +125,17 @@ function modifiersOf(event) {
 }
 
 function bindingOf(accelerator, action) {
+  if (RMB_PART.test(accelerator)) {
+    const mouse = RMB_SIDE_KEY.exec(accelerator);
+    if (!mouse) return null;
+    return {
+      action,
+      token: `mouse:${mouse[1]}`,
+      modifiers: HOOK_ACTIONS.has(action) ? 0 : 'any',
+      rmb: true
+    };
+  }
+
   const parts = accelerator.split('+').map((part) => part.trim());
   const key = parts.pop();
   let modifiers = 0;
@@ -134,7 +148,7 @@ function bindingOf(accelerator, action) {
   if (mouse) {
     return {
       action,
-      token: `mouse:${BUTTON_OF[`Mouse${mouse[1]}`]}`,
+      token: `mouse:${mouse[1]}`,
       modifiers: HOOK_ACTIONS.has(action) ? modifiers : 'any'
     };
   }
@@ -163,10 +177,20 @@ function cancelHeld() {
   return true;
 }
 
-function onDown(token, event) {
+function bindingKey(token, modifiers, rmb) {
+  return `${rmb ? 'rmb+' : ''}${token}:${modifiers}`;
+}
+
+function lookupBinding(token, modifiers, rmb) {
+  return bindings.get(bindingKey(token, modifiers, rmb)) || bindings.get(bindingKey(token, 'any', rmb));
+}
+
+function onDown(token, event, withRightButton = false) {
   if (blocked.has(token) || pressed.has(token)) return;
   pressed.add(token);
-  const binding = bindings.get(`${token}:${modifiersOf(event)}`) || bindings.get(`${token}:any`);
+  const modifiers = modifiersOf(event);
+  // 两种绑定共享同一个物理侧键。松开右键后，要松开侧键才能触发另一条绑定。
+  const binding = (withRightButton && lookupBinding(token, modifiers, true)) || lookupBinding(token, modifiers);
   if (!binding || (shouldIgnore && shouldIgnore())) return;
   if (binding.action === 'holdSpeed') {
     if (activeHold) return;
@@ -178,7 +202,9 @@ function onDown(token, event) {
 }
 
 function onMouseDown(event) {
-  onDown(`mouse:${event.button}`, event);
+  const { button } = event;
+  const withRightButton = (button === 4 || button === 5) && pressed.has(RIGHT_MOUSE_TOKEN);
+  onDown(`mouse:${button}`, event, withRightButton);
 }
 
 function onKeyDown(event) {
@@ -189,7 +215,8 @@ function onMouseUp(event) {
   const token = `mouse:${event.button}`;
   pressed.delete(token);
   blocked.delete(token);
-  if (activeHold && activeHold.token === token) cancelHeld();
+  if (!activeHold) return;
+  if (activeHold.token === token || (activeHold.rmb && token === RIGHT_MOUSE_TOKEN)) cancelHeld();
 }
 
 function onKeyUp(event) {
@@ -307,16 +334,16 @@ function apply(hotkeys, trigger, ignore) {
   let needHook = false;
 
   for (const [action, acc] of Object.entries(hotkeys || {})) {
-    const accelerator = String(acc || '').trim();
-    if (!isHookAccelerator(accelerator, action)) continue;
+    if (!isHookAccelerator(acc, action)) continue;
     needHook = true;
     if (!nativeAvailable) continue;
+    const accelerator = acc.trim();
     const binding = bindingOf(accelerator, action);
     if (!binding) {
       unknown.push(accelerator);
       continue;
     }
-    bindings.set(`${binding.token}:${binding.modifiers}`, binding);
+    bindings.set(bindingKey(binding.token, binding.modifiers, binding.rmb), binding);
   }
 
   if (!needHook) {
@@ -337,9 +364,12 @@ function apply(hotkeys, trigger, ignore) {
 
 /** 给界面用的可读名称 */
 function describe(acc) {
-  if (/^Mouse4$/i.test(acc)) return '鼠标侧键（后退）';
-  if (/^Mouse5$/i.test(acc)) return '鼠标侧键（前进）';
-  return acc;
+  if (typeof acc !== 'string') return acc;
+  const accelerator = acc.trim();
+  const combo = RMB_SIDE_KEY.exec(accelerator);
+  const mouse = combo || MOUSE_ACC.exec(accelerator);
+  if (!mouse) return acc;
+  return `${combo ? '右键+侧键' : '鼠标侧键'}（${mouse[1] === '4' ? '后退' : '前进'}）`;
 }
 
 function isRunning() {

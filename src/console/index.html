@@ -225,8 +225,12 @@
               </div>
               <div class="card-body">
                 <label class="setting" for="setBearing">
-                  <span class="setting-text"><strong>显示方位箭头</strong><small>红箭头显示角色的行进方向，绿弧显示镜头朝向。</small></span>
+                  <span class="setting-text"><strong>显示方位箭头</strong><small>显示角色的行进方向，关掉时停止识别角色箭头。</small></span>
                   <span class="switch"><input type="checkbox" id="setBearing" /></span>
+                </label>
+                <label class="setting" for="setBearingView">
+                  <span class="setting-text"><strong>显示镜头朝向绿弧</strong><small>从视频小地图识别镜头朝向，关掉时停止扇形扫描。</small></span>
+                  <span class="switch"><input type="checkbox" id="setBearingView" /></span>
                 </label>
                 <div class="setting">
                   <label class="setting-text" for="setBearingSize"><strong>标记大小</strong></label>
@@ -269,6 +273,11 @@
                   <span class="setting-text"><strong>鼠标移入自动变淡</strong><small>沉浸模式下，鼠标移入时降至 10% 不透明度。</small></span>
                   <span class="switch"><input type="checkbox" id="setHoverFade" /></span>
                 </label>
+                <label class="setting" for="setCloseToTray">
+                  <span class="setting-ico"><svg class="ico" aria-hidden="true"><use href="#i-window"></use></svg></span>
+                  <span class="setting-text"><strong>关闭启动器时缩到托盘</strong><small>从系统托盘重新打开启动器或退出助手。</small></span>
+                  <span class="switch"><input type="checkbox" id="setCloseToTray" /></span>
+                </label>
                 <label class="setting" for="setPin">
                   <span class="setting-ico"><svg class="ico"><use href="#i-pin"></use></svg></span>
                   <span class="setting-text"><strong>窗口置顶</strong><small>浮窗保持在游戏上方。</small></span>
@@ -278,6 +287,31 @@
                   <span class="setting-ico"><svg class="ico"><use href="#i-cursor"></use></svg></span>
                   <span class="setting-text"><strong>鼠标穿透</strong><small>让鼠标点击直接落到游戏里。</small></span>
                   <span class="switch"><input type="checkbox" id="setPass" /></span>
+                </label>
+              </div>
+            </section>
+
+            <section class="card" aria-labelledby="media-overlay-heading">
+              <div class="card-head">
+                <span class="card-ico"><svg class="ico" aria-hidden="true"><use href="#i-video"></use></svg></span>
+                <div class="card-heading"><h2 id="media-overlay-heading">弹幕与字幕</h2></div>
+              </div>
+              <div class="card-body">
+                <label class="setting" for="setDanmaku">
+                  <span class="setting-text"><strong>全屏弹幕投影</strong><small>在浮窗所在屏幕显示 B 站弹幕，跟随播放进度。</small></span>
+                  <span class="switch"><input type="checkbox" id="setDanmaku" /></span>
+                </label>
+                <div class="setting">
+                  <label class="setting-text" for="setDanmakuOpacity"><strong>弹幕不透明度</strong></label>
+                  <span class="setting-ctrl"><input type="range" id="setDanmakuOpacity" min="10" max="100" step="5" /><span class="val" id="danmakuOpacityVal">80%</span></span>
+                </div>
+                <div class="setting">
+                  <label class="setting-text" for="setDanmakuScale"><strong>弹幕字号</strong></label>
+                  <span class="setting-ctrl"><input type="range" id="setDanmakuScale" min="50" max="200" step="10" /><span class="val" id="danmakuScaleVal">100%</span></span>
+                </div>
+                <label class="setting" for="setSubtitle">
+                  <span class="setting-text"><strong>底部字幕</strong><small>将可用的 B 站视频字幕显示在屏幕底部。</small></span>
+                  <span class="switch"><input type="checkbox" id="setSubtitle" /></span>
                 </label>
               </div>
             </section>
@@ -340,7 +374,7 @@
           <div class="pane pane-hotkeys">
             <div class="pane-head">
               <h1>全局快捷键</h1>
-              <p>点击键位后按下新的按键、组合键或鼠标侧键。按 Esc 取消录制。</p>
+              <p>点击键位后按下按键或鼠标侧键。录组合侧键时，先按住右键再按侧键。按 Esc 取消录制。</p>
             </div>
 
             <div id="hkState" class="hk-state"></div>

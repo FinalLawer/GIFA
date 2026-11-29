@@ -72,6 +72,7 @@ function createHarness(options = {}) {
   const context = vm.createContext({
     module: { exports: {} },
     require(name) {
+      if (name === './hotkey-config') return require('../src/hotkey-config');
       assert.equal(name, 'uiohook-napi');
       if (options.unavailable) throw new Error('native unavailable');
       return options.nativeModule || { uIOhook: native, UiohookKey: keycodes };
@@ -122,11 +123,15 @@ check('动作路由：所有 holdSpeed/cycleSpeed 绑定走钩子，普通组合
   for (const accelerator of ['Ctrl+J', 'Alt+Space', 'Shift+F9', 'Super+J']) {
     assert.equal(api.isHookAccelerator(accelerator, 'togglePlay'), false, accelerator);
   }
-  for (const accelerator of ['J', 'Space', 'Mouse4', 'mouse5']) assert.equal(api.isHookAccelerator(accelerator), true);
+  for (const accelerator of ['J', 'Space', 'Mouse4', 'mouse5', 'RMB+Mouse4', 'rmb + MOUSE5']) {
+    assert.equal(api.isHookAccelerator(accelerator), true, accelerator);
+  }
   assert.equal(api.isHookAccelerator('', 'holdSpeed'), false);
   assert.equal(api.isHookAccelerator('  '), false);
   assert.equal(api.describe('Mouse4'), '鼠标侧键（后退）');
   assert.equal(api.describe('Mouse5'), '鼠标侧键（前进）');
+  assert.equal(api.describe('RMB+Mouse4'), '右键+侧键（后退）');
+  assert.equal(api.describe('rmb + mOuSe5'), '右键+侧键（前进）');
 });
 
 check('单键 holdSpeed：重复 keydown 超过 200ms 仍只触发一次，快速重按可再触发', () => {
@@ -465,6 +470,99 @@ for (const button of [4, 5]) {
   });
 }
 
+for (const button of [4, 5]) {
+  for (const firstUp of [2, button]) {
+    check(`RMB+Mouse${button} 长按：先松 ${firstUp === 2 ? '右键' : '侧键'} 释放一次`, () => {
+      const harness = createHarness();
+      assert.deepEqual(harness.apply({ holdSpeed: `rmb + mouse${button}`, togglePlay: `Mouse${button}` }), {
+        needed: true, ok: true, keys: []
+      });
+      harness.mouse('mousedown', 2);
+      assert.deepEqual(harness.calls, []);
+      harness.mouse('mousedown', button);
+      harness.mouse('mousedown', button);
+      assert.deepEqual(harness.calls, [['holdSpeed', 'down']]);
+      harness.state.ignore = () => { throw new Error('mouseup must not consult ignore'); };
+      harness.mouse('mouseup', firstUp);
+      if (firstUp === 2) harness.mouse('mousedown', button);
+      harness.mouse('mouseup', firstUp === 2 ? button : 2);
+      assert.deepEqual(harness.calls, [['holdSpeed', 'down'], ['holdSpeed', 'up']]);
+      harness.state.ignore = false;
+      harness.mouse('mousedown', button);
+      harness.mouse('mouseup', button);
+      assert.deepEqual(harness.calls.at(-1), ['togglePlay']);
+    });
+  }
+}
+
+check('优先匹配 RMB 组合，右键先按或后按时保留未占用侧键的旧动作', () => {
+  const harness = createHarness();
+  harness.apply({ cycleSpeed: 'RMB+Mouse4', togglePlay: 'Mouse4', seekFwd: 'Mouse5' });
+  harness.mouse('mousedown', 4);
+  harness.mouse('mousedown', 2);
+  harness.mouse('mousedown', 4);
+  harness.mouse('mouseup', 4);
+  harness.mouse('mousedown', 5, { ctrlKey: true });
+  harness.mouse('mouseup', 5);
+  harness.mouse('mousedown', 4);
+  harness.mouse('mousedown', 4);
+  harness.mouse('mouseup', 4);
+  harness.mouse('mouseup', 2);
+  assert.deepEqual(harness.calls, [['togglePlay'], ['seekFwd'], ['cycleSpeed']]);
+});
+
+check('普通右键组合容忍键盘修饰键，同时保留 Ctrl+侧键长按', () => {
+  const harness = createHarness();
+  harness.apply({ togglePlay: 'RMB+Mouse4', holdSpeed: 'Ctrl+Mouse5' });
+  harness.mouse('mousedown', 2);
+  harness.mouse('mousedown', 4, { ctrlKey: true });
+  harness.mouse('mouseup', 4);
+  harness.mouse('mousedown', 5, { ctrlKey: true });
+  harness.mouse('mouseup', 2);
+  assert.deepEqual(harness.calls, [['togglePlay'], ['holdSpeed', 'down']]);
+  harness.key('keyup', 'Ctrl');
+  harness.mouse('mouseup', 5);
+  assert.deepEqual(harness.calls.at(-1), ['holdSpeed', 'up']);
+});
+
+check('重挂清除右键组合状态，侧键重复按下要先经过物理释放', () => {
+  const harness = createHarness();
+  harness.apply({ holdSpeed: 'RMB+Mouse5', togglePlay: 'Mouse5' });
+  harness.mouse('mousedown', 2);
+  harness.mouse('mousedown', 5);
+  assert.equal(harness.api.rearm(), true);
+  harness.mouse('mousedown', 5);
+  assert.deepEqual(harness.calls, [['holdSpeed', 'down'], ['holdSpeed', 'up']]);
+  harness.mouse('mouseup', 5);
+  harness.mouse('mousedown', 5);
+  harness.mouse('mouseup', 5);
+  assert.deepEqual(harness.calls.at(-1), ['togglePlay']);
+  harness.mouse('mouseup', 2);
+  harness.mouse('mousedown', 2);
+  harness.mouse('mousedown', 5);
+  harness.mouse('mouseup', 2);
+  harness.mouse('mouseup', 5);
+  assert.deepEqual(harness.calls.slice(-2), [['holdSpeed', 'down'], ['holdSpeed', 'up']]);
+});
+
+check('重绑和停止清除已按下的右键状态', () => {
+  const harness = createHarness();
+  const hotkeys = { togglePlay: 'RMB+Mouse5' };
+  for (const reset of [() => {}, harness.stop]) {
+    harness.apply(hotkeys);
+    harness.mouse('mousedown', 2);
+    reset();
+    harness.apply(hotkeys);
+    harness.mouse('mousedown', 5);
+    harness.mouse('mouseup', 5);
+    harness.mouse('mouseup', 2);
+  }
+  assert.deepEqual(harness.calls, []);
+  harness.mouse('mousedown', 2);
+  harness.mouse('mousedown', 5);
+  assert.deepEqual(harness.calls, [['togglePlay']]);
+});
+
 check('Ctrl+Mouse5 modifier 先松即结束，鼠标主键继续按住不会重新触发', () => {
   const harness = createHarness();
   harness.apply({ holdSpeed: 'Ctrl+Mouse5' });
@@ -617,6 +715,15 @@ check('无效组合和特殊对象属性名报告未知键，不抛异常', () =
     assert.equal(harness.api.isRunning(), false);
     harness.listeners(0);
   }
+});
+
+check('无效 RMB 组合由钩子报告，含非字符串加速器的配置仍可加载', () => {
+  const harness = createHarness();
+  const invalid = ['RMB', 'RMB+', '+RMB', 'RMB+Mouse6', 'RMB+Ctrl', 'RMB+Ctrl+Mouse4', 'Ctrl+RMB+Mouse5', 'Mouse5+RMB', 'RMB++Mouse4'];
+  const hotkeys = Object.fromEntries(invalid.map((accelerator, index) => ['action' + index, accelerator]));
+  hotkeys.badValue = Object.create(null);
+  assert.deepEqual(harness.apply(hotkeys), { needed: true, ok: true, keys: invalid });
+  harness.listeners(0);
 });
 
 check('普通 Mouse4/5 保持单参数动作及 modifier 容忍，改用物理按键去重', () => {

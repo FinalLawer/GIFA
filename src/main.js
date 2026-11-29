@@ -5,7 +5,7 @@
  * 职责：无边框置顶窗口、全局快捷键、B 站视频解析、设置持久化
  */
 
-const { app, BrowserWindow, dialog, globalShortcut, ipcMain, powerMonitor, powerSaveBlocker, screen, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, powerSaveBlocker, screen, session, shell, Tray } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { execFile, execFileSync, spawn } = require('node:child_process');
@@ -13,6 +13,9 @@ const { pathToFileURL } = require('node:url');
 const { createUpdateController, installExitHook, resolveUpdater } = require('./update-controller');
 const { githubClient, RELEASES_PAGE } = require('./update-github');
 const hookHotkeys = require('./hook-hotkeys');
+const { createLauncherTray } = require('./launcher-tray');
+const { createMediaOverlays } = require('./media-overlays');
+const { createOverlayPlayback } = require('./media-overlay-playback');
 const gamepad = require('./gamepad');
 const { mergeHotkeys, prepareHotkeyUpdate } = require('./hotkey-config');
 const { DEFAULT_GAMEPAD, GAMEPAD_ACTION_ALLOWLIST, L3_BUTTON_INDEX, mergeGamepadSettings, createChordState, stepChord, isHoldAction } = require('./gamepad-config');
@@ -348,9 +351,12 @@ function biliSession() {
 }
 
 /** 用该分区的 Cookie 发请求，避开 B 站风控，并且能读到登录态 */
-function biliFetch(url, extraHeaders) {
+function biliFetch(url, extraHeaders, { signal, redirect, credentials } = {}) {
+  const timeout = AbortSignal.timeout(8000);
   return biliSession().fetch(url, {
-    signal: AbortSignal.timeout(8000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    ...(redirect ? { redirect } : {}),
+    ...(credentials ? { credentials } : {}),
     headers: {
       'User-Agent': UA,
       Referer: 'https://www.bilibili.com/',
@@ -419,6 +425,11 @@ const DEFAULT_SETTINGS = {
   playbackRate: 1,
   holdPlaybackRate: 2,
   hoverFadeEnabled: true,
+  closeToTray: true,
+  enableDanmakuProjection: false,
+  danmakuOpacity: 80,
+  danmakuScale: 100,
+  enableSubtitleSprite: false,
   muxed: false,
   lastText: '',
   lastPart: 1,
@@ -435,6 +446,7 @@ const DEFAULT_SETTINGS = {
   bearing: {
     ...DEFAULT_BEARING_LAYOUTS,
     enabled: false,
+    viewEnabled: false,
     radius: 110,
     x: null,
     y: null
@@ -501,7 +513,7 @@ let loginWin = null;
 let playbackGuest = null;
 let playbackToken = 0;
 let playbackGate = 0;
-let quittingFromConsole = false; // 关启动器 = 退出整个应用，防止 closed 事件重入
+let quittingFromConsole = false;
 let failedHotkeys = [];
 let saveTimer = null;
 // 渲染层上报的输入状态：打字时不该触发单键热键，但「窗口在前台」不等于在打字
@@ -536,11 +548,18 @@ function loadSettings() {
       ...playbackSettings(raw),
       holdPlaybackRate: HOLD_PLAYBACK_RATES.includes(raw.holdPlaybackRate) ? raw.holdPlaybackRate : 2,
       hoverFadeEnabled: raw.hoverFadeEnabled !== false,
+      closeToTray: raw.closeToTray !== false,
+      enableDanmakuProjection: raw.enableDanmakuProjection === true,
+      enableSubtitleSprite: raw.enableSubtitleSprite === true,
+      danmakuOpacity: Number.isFinite(raw.danmakuOpacity) ? Math.min(100, Math.max(10, raw.danmakuOpacity)) : 80,
+      danmakuScale: Number.isFinite(raw.danmakuScale) ? Math.min(200, Math.max(50, raw.danmakuScale)) : 100,
       bounds: { ...DEFAULT_SETTINGS.bounds, ...(raw.bounds || {}) },
       hotkeys: mergeHotkeys(DEFAULT_HOTKEYS, raw.hotkeys),
       bearing: {
         ...loadBearingLayouts(rawBearing, raw.lastVideoId),
         enabled: !!rawBearing.enabled,
+        // 旧版本开启方位时同时显示两路，新配置的绿弧默认关闭。
+        viewEnabled: typeof rawBearing.viewEnabled === 'boolean' ? rawBearing.viewEnabled : !!rawBearing.enabled,
         radius: Number.isFinite(rawBearing.radius) ? rawBearing.radius : DEFAULT_SETTINGS.bearing.radius,
         x: Number.isFinite(rawBearing.x) ? rawBearing.x : null,
         y: Number.isFinite(rawBearing.y) ? rawBearing.y : null
@@ -651,16 +670,20 @@ function cancelTemporarySpeed() {
 
 function attachPlaybackGuest(guest) {
   playbackGuest = guest;
+  mediaOverlayPlayback?.resetDocument();
   immersionAspect = 0;
   // 首次附加立即静音。之后由新文档的同步 player:settings 再次静音，取消导航时保留原文档的声音。
   guest.setAudioMuted(true);
   guest.on('render-process-gone', () => {
-    if (playbackGuest === guest) immersionAspect = 0;
+    if (playbackGuest !== guest) return;
+    immersionAspect = 0;
+    mediaOverlayPlayback?.resetDocument();
   });
   guest.once('destroyed', () => {
     if (playbackGuest === guest) {
       playbackGuest = null;
       immersionAspect = 0;
+      mediaOverlayPlayback?.resetDocument();
     }
   });
 }
@@ -740,7 +763,7 @@ function createWindow() {
   if (win && !win.isDestroyed()) {
     win.showInactive();
     applyPin();
-    if (settings.bearing.enabled) showOverlay();
+    if (settings.bearing.enabled || settings.bearing.viewEnabled) showOverlay();
     return win;
   }
 
@@ -840,7 +863,7 @@ function createWindow() {
     if (win !== videoWindow || videoWindow.isDestroyed()) return;
     videoWindow.showInactive(); // 不抢游戏焦点
     applyWindowPresentation();
-    if (settings.bearing.enabled) showOverlay();
+    if (settings.bearing.enabled || settings.bearing.viewEnabled) showOverlay();
     notifyFloatState();
   });
 
@@ -858,10 +881,16 @@ function createWindow() {
   };
   win.on('move', rememberBounds);
   win.on('resize', rememberBounds);
+  for (const event of ['move', 'resize']) win.on(event, () => mediaOverlayPlayback?.refreshBounds());
+  for (const event of ['show', 'hide', 'minimize', 'restore']) {
+    win.on(event, syncFloatVisibility);
+  }
   win.on('restore', syncImmersionBoundsAfterRestore);
 
   win.on('closed', () => {
     win = null;
+    syncFloatVisibility();
+    mediaOverlayPlayback?.resetDocument();
     cancelTemporarySpeed();
     clearInterval(hoverTimer);
     hoverTimer = null;
@@ -896,6 +925,13 @@ function floatState() {
 
 function notifyFloatState() {
   broadcast('float:state', floatState());
+  launcherTray?.refresh();
+}
+
+function syncFloatVisibility() {
+  launcherTray?.refresh();
+  const visible = !!(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
+  mediaOverlayPlayback?.setVisible(visible);
 }
 
 function applyWindowPresentation() {
@@ -1094,13 +1130,25 @@ function createConsole() {
     notifyFloatState();
   });
 
+  consoleWin.on('close', (event) => {
+    if (updates?.isPreparing()) {
+      event.preventDefault();
+      return;
+    }
+    if (quittingFromConsole || settings.closeToTray === false || !launcherTray?.ensure()) return;
+    event.preventDefault();
+    consoleWin.hide();
+    typingInField = false;
+    capturingHotkey = false;
+    cancelTemporarySpeed();
+  });
+
   consoleWin.on('closed', () => {
     consoleWin = null;
-    // 关启动器就是退出整个应用：跟跑视频窗、方位叠加层、登录窗一起收掉。
-    // 旧逻辑只在「浮窗没开」时 quit，于是开着跟跑时关启动器，视频窗会留在
-    // 屏幕上、进程也不退出，用户还得再去任务栏手动关一次。
+    // 启动器确实关闭时，一起收掉跟跑窗、叠加层和登录窗。
     if (quittingFromConsole) return;
     quittingFromConsole = true;
+    mediaOverlayPlayback?.dispose();
     for (const w of [win, overlayWin, loginWin, discWin]) {
       try {
         if (w && !w.isDestroyed()) w.destroy();
@@ -1198,7 +1246,7 @@ function createOverlay() {
     if (overlayWin !== overlay || overlay.isDestroyed()) return;
     overlay.webContents.send('mode', overlayPlacing ? 'place' : 'lock');
     if (lastBearing) overlay.webContents.send('bearing', lastBearing);
-    if (settings.bearing.enabled && (win || overlayPlacing) && !overlay.isVisible()) overlay.showInactive();
+    if ((overlayPlacing || (win && (settings.bearing.enabled || settings.bearing.viewEnabled))) && !overlay.isVisible()) overlay.showInactive();
   });
   overlay.loadFile(path.join(__dirname, 'overlay', 'index.html'));
   return overlay;
@@ -1232,10 +1280,19 @@ function setOverlayPlacing(placing) {
   return overlayPlacing;
 }
 
-function setBearingEnabled(on) {
-  settings.bearing.enabled = !!on;
+function setBearingEnabled(on, indicator = 'arrow') {
+  const key = indicator === 'view' ? 'viewEnabled' : 'enabled';
+  if (indicator !== 'arrow' && indicator !== 'view') return settings.bearing;
+  settings.bearing[key] = !!on;
 
-  if (on) {
+  if (settings.bearing.enabled || settings.bearing.viewEnabled) {
+    if (!on) {
+      const clear = indicator === 'view' ? { clearView: true } : { clearAngle: true };
+      if (lastBearing) {
+        lastBearing = { ...lastBearing, ...clear, ...(indicator === 'view' ? { view: null } : { angle: null }) };
+      }
+      sendTo(overlayWin, 'bearing', clear);
+    }
     if (win && !win.isDestroyed()) showOverlay();
   } else {
     overlayPlacing = false;
@@ -1510,7 +1567,10 @@ function handleHotkey(key, phase, source = 'keyboard') {
 
 function toggleVisible() {
   if (!win || win.isDestroyed()) return;
-  if (win.isVisible()) {
+  if (win.isMinimized()) {
+    win.restore();
+    applyPin();
+  } else if (win.isVisible()) {
     win.hide();
   } else {
     win.showInactive();
@@ -1633,10 +1693,10 @@ async function resolveInput(text) {
   return { ok: true, id, p: pm ? Number(pm[1]) : 1 };
 }
 
-async function fetchVideoInfo(id) {
+async function fetchVideoInfo(id, options) {
   const q = id.startsWith('av') ? `aid=${id.slice(2)}` : `bvid=${id}`;
   try {
-    const res = await biliFetch(`https://api.bilibili.com/x/web-interface/view?${q}`);
+    const res = await biliFetch(`https://api.bilibili.com/x/web-interface/view?${q}`, undefined, options);
     const json = await res.json();
     if (json.code !== 0) return { ok: false, message: json.message || `接口返回 ${json.code}` };
     const d = json.data || {};
@@ -1646,7 +1706,8 @@ async function fetchVideoInfo(id) {
       title: d.title || '',
       cover: typeof d.pic === 'string' ? d.pic : '',
       owner: d.owner ? d.owner.name : '',
-      pages: (d.pages || []).map((p) => ({ page: p.page, part: p.part, duration: p.duration }))
+      cid: d.cid,
+      pages: (d.pages || []).map((p) => ({ page: p.page, part: p.part, duration: p.duration, cid: p.cid }))
     };
   } catch (err) {
     return { ok: false, message: '读取视频信息失败：' + err.message };
@@ -1761,9 +1822,17 @@ function registerIpc() {
     event.sender.setAudioMuted(true);
     playbackGate = 0;
     immersionAspect = 0;
+    mediaOverlayPlayback?.resetDocument();
+    const projection = mediaOverlayPlayback?.guestOptions();
     event.returnValue = {
-      ...guestPlaybackSettings(), token: ++playbackToken, ...(immersion ? { videoOnly: true, immersionSession } : {})
+      ...guestPlaybackSettings(), token: ++playbackToken,
+      ...(immersion ? { videoOnly: true, immersionSession } : {}),
+      ...(projection?.danmaku || projection?.subtitle ? { projection } : {})
     };
+  });
+  ipcMain.on('player:projection', (event, message) => {
+    if (!isPlaybackMessage(event, message)) return;
+    mediaOverlayPlayback?.receive(event.senderFrame.url, message);
   });
   ipcMain.on('player:video-size', (event, message) => {
     if (!immersion || !isPlaybackMessage(event, message) || message.immersionSession !== immersionSession) return;
@@ -1866,14 +1935,23 @@ function registerIpc() {
   });
 
   ipcMain.on('overlay:bearing', (event, payload) => {
-    if (event.sender !== win?.webContents || !payload || !settings.bearing.enabled) return;
+    const { enabled, viewEnabled } = settings.bearing;
+    if (event.sender !== win?.webContents || !payload || (!enabled && !viewEnabled)) return;
     const layout = activeBearingLayout(settings.bearing);
     if (!payload.clear && (payload.layoutId !== layout.id || payload.revision !== layout.revision)) return;
-    lastBearing = payload;
-    sendTo(overlayWin, 'bearing', payload);
+    lastBearing = { ...payload };
+    if (!enabled) {
+      delete lastBearing.angle;
+      delete lastBearing.clearAngle;
+    }
+    if (!viewEnabled) {
+      delete lastBearing.view;
+      delete lastBearing.clearView;
+    }
+    sendTo(overlayWin, 'bearing', lastBearing);
   });
 
-  ipcMain.handle('overlay:enable', (_e, on) => setBearingEnabled(on));
+  ipcMain.handle('overlay:enable', (_e, on, indicator) => setBearingEnabled(on, indicator));
 
   ipcMain.handle('bearing:layout', (event, command) => {
     const bearing = settings.bearing;
@@ -1962,6 +2040,22 @@ function registerIpc() {
       syncHoverFade();
       notifyFloatState();
     }
+    if (typeof patch.closeToTray === 'boolean') {
+      settings.closeToTray = patch.closeToTray;
+      if (!settings.closeToTray) launcherTray?.destroy();
+    }
+    let mediaOptionsChanged = false;
+    for (const key of ['enableDanmakuProjection', 'enableSubtitleSprite']) {
+      if (typeof patch[key] !== 'boolean' || settings[key] === patch[key]) continue;
+      settings[key] = patch[key];
+      mediaOptionsChanged = true;
+    }
+    for (const [key, min, max] of [['danmakuOpacity', 10, 100], ['danmakuScale', 50, 200]]) {
+      if (!Number.isFinite(patch[key])) continue;
+      settings[key] = Math.min(max, Math.max(min, Math.round(patch[key])));
+      mediaOptionsChanged = true;
+    }
+    if (mediaOptionsChanged) mediaOverlayPlayback?.setOptions(settings);
     if (playbackChanged || patch.holdPlaybackRate !== undefined) publishPlaybackSettings();
     // 自动连播 / 手动切 P 只带 lastPart：页码和时间要一起刷新，
     // 否则启动器上的「上次看到」会一直停在第一次打开视频那一刻。
@@ -2098,7 +2192,6 @@ function registerIpc() {
         return shell.openExternal(payload).then(() => true, () => false);
       case 'close':
         // 只关跟跑浮窗，不退出程序 —— 启动器还在，随时可以再点「启动跟跑」。
-        // 反方向不一样：关启动器会连带收掉所有窗口并退出（见 createConsole）。
         win.close();
         break;
       case 'hide':
@@ -2151,6 +2244,7 @@ function registerIpc() {
     if (load !== latestVideoLoad) return { ok: false, message: '已发出新的播放请求' };
     const id = (info.ok && info.id) || resolved.id;
     const pages = info.ok ? info.pages : [];
+    mediaOverlayPlayback?.rememberVideoInfo(resolved.id, info);
 
     // 同一视频切 P 时接口偶尔读不到分 P 信息，别把已知的标题/总数清掉
     const sameVideo =
@@ -2186,6 +2280,37 @@ function registerIpc() {
 /* ---------------------------------------------------------------- 生命周期 */
 
 let updates;
+let launcherTray;
+let mediaOverlayPlayback;
+
+function initCompanionWindows() {
+  launcherTray = createLauncherTray({
+    Tray, Menu, nativeImage, iconPath: path.join(__dirname, '..', 'build', 'icon.ico'),
+    showLauncher: createConsole, toggleFloat: toggleVisible, quit: () => app.quit(),
+    getFloatState: () => {
+      const available = !!(win && !win.isDestroyed());
+      return { available, visible: available && win.isVisible() && !win.isMinimized() };
+    }
+  });
+  const layers = createMediaOverlays({
+    BrowserWindow, screen, biliFetch, getAnchorWindow: () => win,
+    onDanmakuShown: () => {
+      if (settings.pinned && win?.isVisible() && !win.isMinimized()) win.moveTop();
+      for (const overlay of [overlayWin, discWin]) {
+        if (overlay && !overlay.isDestroyed() && overlay.isVisible()) overlay.moveTop();
+      }
+    }
+  });
+  mediaOverlayPlayback = createOverlayPlayback({
+    layers, fetchVideoInfo,
+    publishGuestOptions: options => {
+      if (playbackGuest && !playbackGuest.isDestroyed()) {
+        playbackGuest.send('player', { cmd: 'projection', token: playbackToken, options });
+      }
+    }
+  });
+  mediaOverlayPlayback.setOptions(settings);
+}
 
 function updateSender(event) {
   return consoleWin && !consoleWin.isDestroyed() && event.sender === consoleWin.webContents &&
@@ -2271,6 +2396,9 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
+  app.on('before-quit', () => {
+    if (!updates?.isPreparing()) quittingFromConsole = true;
+  });
   app.on('second-instance', () => {
     // 再次启动 exe 时把启动器叫回来，而不是只动浮窗
     if (consoleWin && !consoleWin.isDestroyed()) {
@@ -2314,15 +2442,16 @@ if (!gotLock) {
     } catch {
       /* ignore */
     }
+    initCompanionWindows();
     registerIpc();
     await registerUpdates().catch(error => console.warn('[update] initialization failed:', error.message));
     for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) {
-      screen.on(event, fitImmersionWindow);
+      screen.on(event, () => {
+        fitImmersionWindow();
+        mediaOverlayPlayback?.refreshBounds();
+      });
     }
-    const launcher = createConsole(); // 先出启动器，配置好了再点「启动跟跑」
-    launcher.on('close', event => {
-      if (updates?.isPreparing()) event.preventDefault();
-    });
+    createConsole(); // 先出启动器，配置好了再点「启动跟跑」
     registerHotkeys();
     // Windows 手柄输入由独立子进程处理，关闭手柄快捷键时无需启动它。
     if (settings.gamepad.enabled) gamepad.start(handleGamepadFrame);
@@ -2352,6 +2481,8 @@ if (!gotLock) {
 
   app.on('window-all-closed', () => app.quit());
   app.on('will-quit', () => {
+    launcherTray?.destroy();
+    mediaOverlayPlayback?.dispose();
     clearInterval(hoverTimer);
     cancelTemporarySpeed();
     if (saveTimer) flushSettings();

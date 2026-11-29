@@ -30,7 +30,7 @@ contextBridge.exposeInMainWorld('api', {
 
   // 方位标记：角度是高频数据，用单向 send 避免 invoke 的往返开销
   bearing: (payload) => ipcRenderer.send('overlay:bearing', payload),
-  overlayEnable: (on) => ipcRenderer.invoke('overlay:enable', on),
+  overlayEnable: (on, indicator) => ipcRenderer.invoke('overlay:enable', on, indicator),
   // 不传参数即切换；传布尔值是幂等设置
   overlayPlace: (on) => ipcRenderer.invoke('overlay:place', on),
   overlayPlaceState: () => ipcRenderer.invoke('overlay:place-state'),

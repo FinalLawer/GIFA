@@ -442,6 +442,7 @@ test('superseded metadata cannot overwrite the newer part in main process settin
   let saves = 0;
   vm.runInNewContext(definitions.join('\n') + '\nregisterIpc();', {
     settings,
+    mediaOverlayPlayback: null,
     ipcMain: { on() {}, handle: (channel, handler) => handlers.set(channel, handler) },
     fetchVideoInfo: () => new Promise((resolve) => pending.push(resolve)),
     persist: () => { saves += 1; },
