@@ -482,7 +482,11 @@ function fillSettings(settings) {
   renderGamepadDevices(settings);
   $('setImmersion').checked = state.immersion;
   $('setHoverFade').checked = settings.hoverFadeEnabled !== false;
-  $('setSubtitle').checked = !!settings.enableSubtitleSprite;
+  $('setSubtitleSprite').checked = !!settings.enableSubtitleSprite;
+  $('setSubHideNative').checked = settings.subtitleHideNative !== false;
+  $('setSubUseApi').checked = settings.subtitleUseApi !== false;
+  $('setSubMergeOverlap').checked = settings.subtitleMergeOverlap !== false;
+  $('setSubAutoOpen').checked = settings.subtitleAutoOpen !== false;
   $('setSubHideOnPause').checked = settings.subtitleHideOnPause === true;
 
   // 字幕外观
@@ -557,11 +561,28 @@ function wireSettings() {
     state.boot.settings.hoverFadeEnabled = enabled;
     window.api.save({ hoverFadeEnabled: enabled });
   });
-  $('setSubtitle').addEventListener('change', (event) => {
+  $('setSubtitleSprite').addEventListener('change', (event) => {
     const on = event.target.checked;
     state.boot.settings.enableSubtitleSprite = on;
     window.api.save({ enableSubtitleSprite: on });
+    toast(on ? '已启用底部字幕精灵' : '已关闭字幕精灵');
   });
+  $('setSubHideNative').addEventListener('change', (event) => {
+    const on = event.target.checked;
+    state.boot.settings.subtitleHideNative = on;
+    window.api.save({ subtitleHideNative: on });
+    toast(on ? '已隐藏播放器原生字幕' : '原生字幕恢复显示');
+  });
+  const subSwitch = (id, key) => {
+    $(id).addEventListener('change', (event) => {
+      const on = event.target.checked;
+      state.boot.settings[key] = on;
+      window.api.save({ [key]: on });
+    });
+  };
+  subSwitch('setSubUseApi', 'subtitleUseApi');
+  subSwitch('setSubMergeOverlap', 'subtitleMergeOverlap');
+  subSwitch('setSubAutoOpen', 'subtitleAutoOpen');
   $('setSubHideOnPause').addEventListener('change', (event) => {
     const on = event.target.checked;
     state.boot.settings.subtitleHideOnPause = on;
