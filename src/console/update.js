@@ -16,7 +16,7 @@
     idle: { label: '尚未检查更新', action: check },
     checking: { label: '正在检查更新…', action: [null, '检查中…'] },
     current: { label: '当前已是最新版本', action: check },
-    available: { label: '发现新版本', trigger: '软件更新 · 有新版本', action: ['updateDownload', '下载更新'] },
+    available: { label: '发现新版本', trigger: '软件更新 · 有新版本', action: ['updateDownload', '更新并重启'] },
     downloading: { label: '正在下载更新…', action: ['updateCancel', '取消下载'] },
     ready: { label: '更新已下载', trigger: '软件更新 · 已就绪', action: ['updateInstall', '重启并安装'] },
     installing: { label: '正在准备安装…', action: [null, '正在安装…'] },
@@ -58,9 +58,11 @@
   }
 
   function stateAction() {
+    if (pending.has('updateCancel')) return [null, '正在取消…'];
     if (snapshot.phase === 'available' && snapshot.canDownload !== true) return ['updateCheck', '重新检查'];
-    if (snapshot.phase === 'error' && snapshot.canDownload === true) return ['updateDownload', '重试下载'];
-    if (snapshot.phase === 'downloading' && pending.has('updateCancel')) return [null, '正在取消…'];
+    if (snapshot.phase === 'error' && snapshot.canDownload === true) return ['updateDownload', '重试更新'];
+    if (snapshot.phase === 'ready' && pending.has('updateDownload')) return [null, '正在完成下载…'];
+    if (snapshot.phase === 'ready' && pending.has('updateInstall')) return [null, '等待安装确认…'];
     return states[snapshot.phase].action || [];
   }
 
@@ -69,7 +71,8 @@
   }
 
   function canAct(method) {
-    return canInvoke(method) && (method === 'updateCancel' || ![...pending].some(isStateAction));
+    return canInvoke(method) && (method !== 'updateDownload' || canInvoke('updateInstall')) &&
+      (method === 'updateCancel' || ![...pending].some(isStateAction));
   }
 
   function isStateAction(method) {
@@ -90,9 +93,11 @@
     setText(byId('updateStatus'), state.label);
     const message = typeof snapshot.message === 'string' ? snapshot.message : '';
     setText(byId('updateMessage'), [message, requestError].filter(Boolean).join('\n'));
+    const willConfirm = phase === 'available' || (phase === 'downloading' && pending.has('updateDownload') && !pending.has('updateCancel'));
     setText(byId('updateHint'), manualOnly ? '请从官方发布页手动下载。'
       : phase === 'error' ? '也可以从官方发布页手动下载。'
-      : phase === 'ready' ? '确认安装后，浮窗播放器将停止，助手将重启。' : '');
+      : phase === 'ready' ? '确认安装后，浮窗播放器将停止，助手将重启。'
+      : willConfirm ? '下载并验证完成后，将询问是否重启安装。' : '');
     setText(byId('updateCurrentVersion'), formatVersion(version));
     setText(byId('updateLatestVersion'), formatVersion(targetVersion));
     setText(byId('updateMode'), mode === 'installed' ? '安装版' : mode === 'portable' ? 'ZIP 解压绿色版' : '—');
@@ -149,12 +154,21 @@
       const next = await api[method]();
       if (Number.isSafeInteger(next?.revision) || stillRelevant()) {
         if (!accept(next)) requestError = requestErrors[method];
+        else if (sequence === actionSequence && next === snapshot) return next;
       }
     } catch {
       if (method === 'updateOpenReleases' || stillRelevant()) requestError = requestErrors[method];
     } finally {
       pending.delete(method);
       render();
+    }
+  }
+
+  async function updateAndRestart() {
+    const targetVersion = snapshot.targetVersion;
+    const ready = await request('updateDownload');
+    if (ready?.phase === 'ready' && ready === snapshot && targetVersion && ready.targetVersion === targetVersion && canAct('updateInstall')) {
+      await request('updateInstall');
     }
   }
 
@@ -166,7 +180,9 @@
   releases.addEventListener('click', () => request('updateOpenReleases'));
   action.addEventListener('click', () => {
     const [method] = stateAction();
-    if (method && canAct(method)) request(method);
+    if (!method || !canAct(method)) return;
+    if (method === 'updateDownload') updateAndRestart();
+    else request(method);
   });
   api?.onUpdateState?.((next) => {
     if (accept(next)) render();

@@ -4,6 +4,7 @@ using System.IO;
 using System.Reflection;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Threading;
 
 [assembly: AssemblyFileVersion("0.2.8.0")]
 
@@ -18,6 +19,13 @@ internal static class UpdateHelperTests
         try
         {
             if (args.Length == 1 && args[0] == "--fixture-child") { System.Threading.Thread.Sleep(1300); return 42; }
+            if (args.Length == 1 && args[0] == "--gifa-updated")
+            {
+                Assert(Path.GetFileName(Environment.CurrentDirectory) == "portable-open-resources", "restart uses the updated program directory");
+                Assert(File.ReadAllText(Path.Combine("resources", "app.asar")) == "new asar", "restart sees new resources");
+                AssertData(Environment.CurrentDirectory);
+                return 0;
+            }
             if (args.Length == 3 && args[0] == "--verify-zip")
             {
                 using (FileStream input = WinFiles.ReadFile(args[1])) PortableZip.Extract(input, args[2]);
@@ -120,6 +128,67 @@ internal static class UpdateHelperTests
         Assert(!Directory.Exists(Path.Combine(app, Updater.WorkName)), "successful update cleaned transaction");
         AssertData(app);
 
+        string shared = Existing(root, "portable-open-resources");
+        string sharedAsar = Path.Combine(shared, "resources", "app.asar");
+        string obsolete = Path.Combine(Dir(Path.Combine(shared, "resources", "obsolete")), "旧资源.txt");
+        File.WriteAllText(obsolete, "stale");
+        string oldResources = WinFiles.CheckKind(Path.Combine(shared, "resources"), true);
+        using (FileStream reader = new FileStream(sharedAsar, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+        using (FileStream obsoleteReader = new FileStream(obsolete, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+        {
+            Updater.PublishPortable(shared, payload, false, delegate { Updater.CheckVersion(Path.Combine(shared, Updater.AppExe), Next); });
+            Assert(File.ReadAllText(sharedAsar) == "new asar", "open resource permits publishing the new file at its original path");
+            Assert(WinFiles.CheckKind(Path.Combine(shared, "resources"), true) != oldResources, "original resource directory is fully replaced");
+            Assert(reader.ReadByte() == 'o' && obsoleteReader.ReadByte() == 's', "existing readers still see the old files");
+            using (WinProcess restarted = Updater.LaunchGifa(shared, true))
+                Assert(restarted.Wait(5000) && restarted.ExitCode == 0, "the updated app launches, reads the new resources, and loads existing data");
+        }
+        Assert(!File.Exists(Path.Combine(shared, "resources", "old-runtime")), "file-by-file backup removes superseded resources");
+        Assert(!Directory.Exists(Path.Combine(shared, "resources", "obsolete")), "file-by-file backup removes superseded subdirectories");
+        Assert(!Directory.Exists(Path.Combine(shared, Updater.WorkName)), "successful update cleaned transaction with shared resources");
+        AssertData(shared);
+
+        string failed = Existing(root, "rollback-open-resources");
+        string failedResources = Path.Combine(failed, "resources");
+        string failedAsar = Path.Combine(failedResources, "app.asar");
+        string oldIdentity = WinFiles.CheckKind(failedResources, true);
+        using (FileStream reader = new FileStream(failedAsar, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            Reject(delegate { Updater.PublishPortable(failed, payload, false, delegate { throw new IOException("verification failed"); }); },
+                "file-by-file backup survives validation rollback", "verification failed");
+        Assert(WinFiles.CheckKind(failedResources, true) == oldIdentity, "rollback restored the exact original resources directory");
+        Assert(File.ReadAllText(failedAsar) == "old asar", "rollback restored the original resource");
+        Assert(File.ReadAllText(Path.Combine(failed, Updater.AppExe)) == "old", "rollback restores the old entrypoint only with its resources");
+        AssertData(failed);
+
+        string lockedResource = Existing(root, "rollback-unshareable-resources");
+        string lockedAsar = Path.Combine(lockedResource, "resources", "app.asar");
+        using (FileStream reader = new FileStream(lockedAsar, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Reject(delegate { Updater.PublishPortable(lockedResource, payload, false, delegate { }); },
+                "unshareable resource remains locked", @"resources\app.asar (backup, Win32 32)");
+        Assert(File.ReadAllText(lockedAsar) == "old asar", "an unshareable resource is not forced closed or overwritten");
+        Assert(File.ReadAllText(Path.Combine(lockedResource, Updater.AppExe)) == "old", "old app is restored after a persistent resource lock");
+        AssertData(lockedResource);
+
+        TransientResourceLockTest(root, payload);
+        ProtectedPortableTest(root, payload);
+
+        string deferred = Existing(root, "deferred-backup-cleanup");
+        string work = Path.Combine(deferred, Updater.WorkName);
+        FileStream retainedBackup = null;
+        try
+        {
+            Updater.PublishPortable(deferred, payload, false, delegate
+            {
+                retainedBackup = new FileStream(Path.Combine(work, "old", "resources", "app.asar"), FileMode.Open, FileAccess.Read, FileShare.Read);
+            });
+            Assert(File.ReadAllText(Path.Combine(deferred, "resources", "app.asar")) == "new asar", "backup cleanup does not undo a successful update");
+            Assert(Directory.Exists(Path.Combine(work, ".finished")), "unfinished cleanup is marked separately from interrupted install");
+        }
+        finally { if (retainedBackup != null) retainedBackup.Dispose(); }
+        Updater.PublishPortable(deferred, payload, false, delegate { });
+        Assert(!Directory.Exists(work), "a subsequent update can clear a finished backup");
+        AssertData(deferred);
+
         string locked = Existing(root, "rollback-locked");
         string lockedEntry = Path.Combine(locked, "d3dcompiler_47.dll");
         using (FileStream owner = new FileStream(lockedEntry, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -143,9 +212,63 @@ internal static class UpdateHelperTests
         finally { if (pinned != null) pinned.Dispose(); }
         string saved = Path.Combine(recovery, Updater.WorkName, "old", "d3dcompiler_47.dll");
         Assert(File.ReadAllText(saved) == "old", "recoverable old runtime on disk");
+        Assert(!File.Exists(Path.Combine(recovery, Updater.AppExe)), "an incomplete rollback does not expose a mismatched executable");
         Reject(delegate { Updater.PublishPortable(recovery, payload, false, delegate { }); }, "interrupted transaction is not overwritten");
         Assert(File.ReadAllText(saved) == "old", "recovery files survived retry");
         AssertData(recovery);
+    }
+
+    private static void TransientResourceLockTest(string root, string payload)
+    {
+        string app = Existing(root, "portable-transient-lock");
+        string archive = Path.Combine(app, "resources", "app.asar");
+        string fallback = Path.Combine(app, Updater.WorkName, "old", "resources");
+        bool reachedFallback = false;
+        using (FileStream reader = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (ManualResetEventSlim done = new ManualResetEventSlim())
+        {
+            Thread release = new Thread(delegate()
+            {
+                while (!done.Wait(20))
+                {
+                    if (!Directory.Exists(fallback)) continue;
+                    reachedFallback = true;
+                    if (!done.Wait(150)) reader.Dispose();
+                    break;
+                }
+            });
+            release.IsBackground = true;
+            release.Start();
+            try { Updater.PublishPortable(app, payload, false, delegate { Updater.CheckVersion(Path.Combine(app, Updater.AppExe), Next); }); }
+            finally { done.Set(); release.Join(); }
+        }
+        Assert(reachedFallback, "the update retried while the resource was temporarily locked");
+        Assert(File.ReadAllText(archive) == "new asar", "releasing a temporary lock lets the update finish without user intervention");
+        AssertData(app);
+    }
+
+    private static void ProtectedPortableTest(string root, string payload)
+    {
+        using (WindowsIdentity self = WindowsIdentity.GetCurrent())
+        {
+            if (!new WindowsPrincipal(self).IsInRole(WindowsBuiltInRole.Administrator))
+            {
+                Console.WriteLine("Skip protected update transaction: administrator token required.");
+                return;
+            }
+        }
+        string app = Existing(root, "portable-protected");
+        string archive = Path.Combine(app, "resources", "app.asar");
+        using (WinFiles.PinDirectory(app, WinFiles.Trust.Owner, true))
+        using (FileStream reader = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            Updater.PublishPortable(app, payload, true, delegate
+            {
+                WinFiles.CheckFile(Path.Combine(app, Updater.AppExe), WinFiles.Trust.Owner);
+                WinFiles.CheckFile(archive, WinFiles.Trust.Owner);
+                Updater.CheckVersion(Path.Combine(app, Updater.AppExe), Next);
+            });
+        Assert(File.ReadAllText(archive) == "new asar", "the production protected transaction can replace an open resource");
+        AssertData(app);
     }
 
     private static string Existing(string root, string name)

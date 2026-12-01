@@ -317,7 +317,8 @@ internal static class Updater
                     }
                 }
                 completed = true;
-                using (PinTarget(program, job.Scope)) LaunchGifa(program, true);
+                using (PinTarget(program, job.Scope))
+                using (LaunchGifa(program, true)) { }
             }
             catch (Exception error)
             {
@@ -331,7 +332,7 @@ internal static class Updater
                             CheckIdentity(target, job.Identity);
                             ValidateTarget(program, job.Mode, job.Scope, current, true);
                             WaitForAppProcesses(program, false, 0);
-                            LaunchGifa(program, false);
+                            using (LaunchGifa(program, false)) { }
                         }
                         detail += "\n\nThe previous version was restarted.";
                     }
@@ -355,8 +356,9 @@ internal static class Updater
         CheckVersion(MainPath(program), version);
         WinFiles.CheckFile(HelperPath(program), trust);
         WinFiles.CheckFile(Path.Combine(program, "resources", "app.asar"), trust);
-        if (beforeUpdate && WinFiles.Exists(Path.Combine(program, WorkName)))
-            throw Rejected("An interrupted update was found. Keep its backup files and inspect " + Path.Combine(program, WorkName), "INTERRUPTED");
+        string work = Path.Combine(program, WorkName);
+        if (beforeUpdate && WinFiles.Exists(work) && (mode != "portable" || !IsFinishedPortableWork(work, true)))
+            throw Rejected("An interrupted update was found. Keep its backup files and inspect " + work, "INTERRUPTED");
         int remaining = 20000;
         if (mode == "installed")
         {
@@ -429,11 +431,11 @@ internal static class Updater
         }
     }
 
-    private static void LaunchGifa(string program, bool updated)
+    internal static WinProcess LaunchGifa(string program, bool updated)
     {
         string exe = MainPath(program);
         using (FileStream pinned = WinFiles.ReadFile(exe))
-        using (WinProcess started = WinProcess.Start(exe, updated ? "--gifa-updated" : "", program, false)) { }
+            return WinProcess.Start(exe, updated ? "--gifa-updated" : "", program, false);
     }
 
     internal sealed class Registration
@@ -673,72 +675,229 @@ internal static class Updater
 
     internal static bool RuntimeDirectory(string name) { return name == "locales" || name == "resources"; }
 
+    private const string FinishedWork = ".finished";
+
+    private static WinFiles.PathPin PinPortableWork(string work, bool protect)
+    {
+        return WinFiles.PinDirectory(work, protect ? WinFiles.Trust.Stage : WinFiles.Trust.Inherit, protect,
+            protect ? WinFiles.Trust.Owner : WinFiles.Trust.Inherit, true);
+    }
+
+    private static bool IsFinishedPortableWork(string work, bool protect)
+    {
+        try
+        {
+            using (PinPortableWork(work, protect))
+            using (WinFiles.PinDirectory(Path.Combine(work, FinishedWork), protect ? WinFiles.Trust.Stage : WinFiles.Trust.Inherit,
+                protect, protect ? WinFiles.Trust.Owner : WinFiles.Trust.Inherit)) return true;
+        }
+        catch (InvalidDataException) { return false; }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (Win32Exception) { return false; }
+    }
+
+    private static void CleanFinishedPortableWork(string work, bool protect)
+    {
+        WinFiles.Trust privateTrust = protect ? WinFiles.Trust.Stage : WinFiles.Trust.Inherit;
+        string marker = Path.Combine(work, FinishedWork);
+        try
+        {
+            using (PinPortableWork(work, protect))
+            {
+                if (!Directory.Exists(marker)) WinFiles.CreateExclusive(marker, privateTrust);
+                foreach (string name in new[] { "old", "new", "shells", "recovery.txt" }) TryDeleteTree(Path.Combine(work, name));
+                string[] remaining = Directory.GetFileSystemEntries(work);
+                if (remaining.Length != 1 || !Same(remaining[0], marker)) return;
+                Directory.Delete(marker);
+            }
+            try { Directory.Delete(work); }
+            finally
+            {
+                if (Directory.Exists(work))
+                    using (PinPortableWork(work, protect))
+                        if (!Directory.Exists(marker)) WinFiles.CreateExclusive(marker, privateTrust);
+            }
+        }
+        catch (InvalidDataException) { }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (Win32Exception) { }
+    }
+
     internal static void PublishPortable(string program, string payload, bool protect, Action verify)
     {
         string work = Path.Combine(program, WorkName);
         WinFiles.Trust privateTrust = protect ? WinFiles.Trust.Stage : WinFiles.Trust.Inherit;
         WinFiles.Trust runtimeTrust = protect ? WinFiles.Trust.Runtime : WinFiles.Trust.Inherit;
+        if (WinFiles.Exists(work))
+        {
+            if (!IsFinishedPortableWork(work, protect)) throw Rejected("An interrupted update was found. Keep its backup files.", "INTERRUPTED");
+            CleanFinishedPortableWork(work, protect);
+            if (WinFiles.Exists(work)) throw Rejected("The previous update finished, but its backup is still in use. Close other programs and try again.", "BUSY");
+        }
         WinFiles.CreateExclusive(work, privateTrust);
         string backup = Path.Combine(work, "old");
         string replacement = Path.Combine(work, "new");
-        List<string> oldMoves = new List<string>(PortableRoots.Length);
-        List<string> newMoves = new List<string>(PortableRoots.Length);
-        bool restored = true;
+        string shells = Path.Combine(work, "shells");
+        PortableMoves moves = new PortableMoves(MainPath(program), shells, protect, privateTrust);
+        bool finished = false;
         WinFiles.PathPin workPin = null;
         try
         {
-            workPin = WinFiles.PinDirectory(work, privateTrust, protect, protect ? WinFiles.Trust.Owner : WinFiles.Trust.Inherit);
+            workPin = PinPortableWork(work, protect);
             WinFiles.CreateExclusive(backup, privateTrust);
+            WinFiles.CreateExclusive(shells, privateTrust);
             WinFiles.CreateExclusive(replacement, runtimeTrust);
             foreach (string name in PortableRoots)
                 CopyRuntime(Path.Combine(payload, name), Path.Combine(replacement, name), RuntimeDirectory(name), runtimeTrust);
             WritePrivate(Path.Combine(work, "recovery.txt"), "GIFA portable update. Keep data and unrelated files unchanged.\r\n" +
-                "If interrupted, old contains the previous runtime entries; new contains entries not yet installed.\r\n" + String.Join("\r\n", PortableRoots), privateTrust);
+                "If interrupted, old holds saved runtime files, shells holds their original empty directories, and new holds unpublished files.\r\n" +
+                "Do not start a partial installation. Use a fresh official ZIP and copy only data to it.\r\n", privateTrust);
+            moves.Backup(MainPath(program), MainPath(backup), AppExe, false);
             foreach (string name in PortableRoots)
             {
-                string destination = Path.Combine(program, name);
-                if (WinFiles.Exists(destination))
-                {
-                    bool isDirectory = RuntimeDirectory(name);
-                    if (protect)
-                    {
-                        int remaining = 20000;
-                        WinFiles.CheckTree(destination, WinFiles.Trust.Owner, ref remaining);
-                    }
-                    WinFiles.CheckKind(destination, isDirectory);
-                    WinFiles.Move(destination, Path.Combine(backup, name));
-                    oldMoves.Add(name);
-                }
-                WinFiles.Move(Path.Combine(replacement, name), destination);
-                newMoves.Add(name);
+                if (name == AppExe) continue;
+                moves.Publish(Path.Combine(program, name), Path.Combine(replacement, name), Path.Combine(backup, name), name, RuntimeDirectory(name));
             }
+            moves.Replace(MainPath(replacement), MainPath(program), AppExe);
             verify();
+            WinFiles.CreateExclusive(Path.Combine(work, FinishedWork), privateTrust);
+            finished = true;
         }
         catch (Exception error)
         {
-            for (int index = newMoves.Count - 1; index >= 0; index--)
-            {
-                string name = newMoves[index];
-                try { WinFiles.Move(Path.Combine(program, name), Path.Combine(replacement, name)); }
-                catch (Exception) { restored = false; }
-            }
-            for (int index = oldMoves.Count - 1; index >= 0; index--)
-            {
-                string name = oldMoves[index];
-                try { WinFiles.Move(Path.Combine(backup, name), Path.Combine(program, name)); }
-                catch (Exception) { restored = false; }
-            }
-            if (!restored) throw Rejected("Automatic rollback was incomplete. Previous files were kept in " + backup + "\n\n" + error.Message);
+            if (!moves.RollBack()) throw Rejected("Automatic rollback was incomplete. Previous files were kept in " + backup + "\n\n" + error.Message);
+            finished = true;
             throw;
         }
         finally
         {
-            if (workPin != null)
+            if (workPin != null) workPin.Dispose();
+            if (finished) CleanFinishedPortableWork(work, protect);
+        }
+    }
+
+    private sealed class PortableMoves
+    {
+        private sealed class MoveEntry
+        {
+            internal string Source, Destination, Relative;
+        }
+
+        private readonly string entrypoint, shells;
+        private readonly bool protect;
+        private readonly WinFiles.Trust privateTrust, liveTrust;
+        private readonly List<MoveEntry> journal = new List<MoveEntry>();
+        private int retryBudget = 2000;
+
+        internal PortableMoves(string entrypoint, string shells, bool protect, WinFiles.Trust privateTrust)
+        {
+            this.entrypoint = entrypoint;
+            this.shells = shells;
+            this.protect = protect;
+            this.privateTrust = privateTrust;
+            liveTrust = protect ? WinFiles.Trust.Owner : WinFiles.Trust.Inherit;
+        }
+
+        private static bool CanRetryMove(Win32Exception error)
+        {
+            return error.NativeErrorCode == 5 || error.NativeErrorCode == 32 || error.NativeErrorCode == 33;
+        }
+
+        private void Move(string source, string destination, string relative, string phase, bool retry = true)
+        {
+            MoveEntry entry = new MoveEntry { Source = source, Destination = destination, Relative = relative };
+            MoveWithRetry(source, destination, relative, phase, ref retryBudget, retry);
+            journal.Add(entry);
+        }
+
+        private static void MoveWithRetry(string source, string destination, string relative, string phase, ref int budget, bool retry = true)
+        {
+            for (;;)
             {
-                if (restored) foreach (string entry in Directory.GetFileSystemEntries(work)) TryDeleteTree(entry);
-                workPin.Dispose();
-                if (restored) TryDeleteEmptyDirectory(work);
+                try { WinFiles.Move(source, destination); return; }
+                catch (Win32Exception error)
+                {
+                    if (!retry || budget <= 0 || !CanRetryMove(error))
+                        throw new Win32Exception(error.NativeErrorCode, "Cannot replace " + relative + " (" + phase +
+                            ", Win32 " + error.NativeErrorCode + "): " + new Win32Exception(error.NativeErrorCode).Message);
+                    int wait = Math.Min(budget, 100);
+                    budget -= wait;
+                    Thread.Sleep(wait);
+                }
             }
+        }
+
+        internal void Backup(string current, string backup, string relative, bool directory)
+        {
+            if (!WinFiles.Exists(current)) return;
+            string identity = WinFiles.CheckKind(current, directory);
+            if (protect)
+            {
+                int remaining = 20000;
+                WinFiles.CheckTree(current, liveTrust, ref remaining);
+            }
+            if (directory) BackupDirectory(current, backup, relative, identity);
+            else Move(current, backup, relative, "backup");
+        }
+
+        internal void Replace(string replacement, string current, string relative)
+        {
+            Move(replacement, current, relative, "install");
+        }
+
+        internal void Publish(string current, string replacement, string backup, string relative, bool directory)
+        {
+            Backup(current, backup, relative, directory);
+            Replace(replacement, current, relative);
+        }
+
+        private void BackupDirectory(string current, string backup, string relative, string identity)
+        {
+            try { Move(current, backup, relative, "backup", false); return; }
+            catch (Win32Exception error)
+            {
+                if (!CanRetryMove(error) || WinFiles.Exists(backup)) throw;
+            }
+
+            using (WinFiles.PathPin live = WinFiles.PinDirectory(current, liveTrust, protect, liveTrust, true))
+            {
+                if (live.Identity != identity) throw Rejected("The runtime directory changed during the update: " + relative);
+                WinFiles.CreateExclusive(backup, privateTrust);
+                foreach (string child in Directory.GetFileSystemEntries(current))
+                {
+                    string name = Path.GetFileName(child);
+                    WinFiles.CheckSegment(name);
+                    string childBackup = Path.Combine(backup, name);
+                    string childRelative = Path.Combine(relative, name);
+                    bool childIsDirectory = (File.GetAttributes(child) & FileAttributes.Directory) != 0;
+                    string childIdentity = WinFiles.CheckKind(child, childIsDirectory);
+                    if (childIsDirectory) BackupDirectory(child, childBackup, childRelative, childIdentity);
+                    else Move(child, childBackup, childRelative, "backup");
+                }
+                if (Directory.GetFileSystemEntries(current).Length != 0) throw Rejected("The runtime directory changed during the update: " + relative);
+            }
+            if (WinFiles.CheckKind(current, true) != identity) throw Rejected("The runtime directory changed during the update: " + relative);
+            Move(current, Path.Combine(shells, journal.Count.ToString(CultureInfo.InvariantCulture)), relative, "backup empty directory");
+        }
+
+        internal bool RollBack()
+        {
+            bool restored = true;
+            int rollbackBudget = 2000;
+            for (int index = journal.Count - 1; index >= 0; index--)
+            {
+                MoveEntry entry = journal[index];
+                if (!restored && Same(entry.Source, entrypoint)) continue;
+                try { MoveWithRetry(entry.Destination, entry.Source, entry.Relative, "rollback", ref rollbackBudget); }
+                catch (Exception)
+                {
+                    if (Same(entry.Destination, entrypoint)) return false;
+                    restored = false;
+                }
+            }
+            return restored;
         }
     }
 
@@ -808,7 +967,7 @@ internal static class WinFiles
 {
     internal enum Trust { Inherit, Owner, Privileged, Stage, Runtime }
     private const uint ShareRead = 1, ShareWrite = 2, ShareDelete = 4;
-    private const uint ReadAttributes = 0x80, GenericRead = 0x80000000;
+    private const uint ListDirectory = 1, ReadAttributes = 0x80, GenericRead = 0x80000000;
     private const uint OpenExisting = 3, OpenReparsePoint = 0x00200000, BackupSemantics = 0x02000000;
     private const int FileNotFound = 2, PathNotFound = 3;
     private const uint InvalidAttributes = UInt32.MaxValue;
@@ -911,7 +1070,7 @@ internal static class WinFiles
         return PinDirectory(path, trust, strictLeaf, trust);
     }
 
-    internal static PathPin PinDirectory(string path, Trust trust, bool strictLeaf, Trust ancestorTrust)
+    internal static PathPin PinDirectory(string path, Trust trust, bool strictLeaf, Trust ancestorTrust, bool holdName = false)
     {
         FullLocalPath(path);
         string root = path.Substring(0, 3);
@@ -927,13 +1086,15 @@ internal static class WinFiles
             for (int index = 0; index <= parts.Length; index++)
             {
                 if (index != 0) current = Path.Combine(current, parts[index - 1]);
-                SafeFileHandle handle = Open(current, ReadAttributes, ShareRead | ShareWrite, true);
+                bool leaf = index == parts.Length;
+                uint access = ReadAttributes | (holdName && leaf ? ListDirectory : 0);
+                SafeFileHandle handle = Open(current, access, ShareRead | ShareWrite, true);
                 pins.Handles.Add(handle);
                 FileInformation info = Inspect(handle, current, true);
-                if (index == parts.Length)
+                if (leaf)
                 {
                     CheckAcl(current, true, trust, strictLeaf);
-                    pins.Identity = info.Volume.ToString("x8") + info.IndexHigh.ToString("x8") + info.IndexLow.ToString("x8");
+                    pins.Identity = GetIdentity(info);
                 }
                 else CheckAcl(current, true, ancestorTrust, false);
             }
@@ -1048,10 +1209,15 @@ internal static class WinFiles
         throw LastError("Cannot inspect " + path);
     }
 
-    internal static void CheckKind(string path, bool directory)
+    private static string GetIdentity(FileInformation info)
+    {
+        return info.Volume.ToString("x8") + info.IndexHigh.ToString("x8") + info.IndexLow.ToString("x8");
+    }
+
+    internal static string CheckKind(string path, bool directory)
     {
         using (SafeFileHandle handle = Open(path, ReadAttributes, ShareRead | ShareWrite | ShareDelete, directory))
-            Inspect(handle, path, directory);
+            return GetIdentity(Inspect(handle, path, directory));
     }
 
     internal static void CreateExclusive(string path, Trust trust)

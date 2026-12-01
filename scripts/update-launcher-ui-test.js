@@ -66,27 +66,32 @@ async function runElectron() {
   const calls = [];
   let checkResult;
   let downloadResult;
+  let cancelResult;
+  let installResult;
   let lastDownloading;
   const size = 100 * 1024 ** 2 + 4;
   const handlers = {
     status: () => state,
     check: () => {
       checkResult = Promise.withResolvers();
-      push('checking');
+      push('checking', { targetVersion: null, size: null, received: 0, notes: '', message: '', canDownload: false });
       return checkResult.promise;
     },
     download: () => {
       downloadResult = Promise.withResolvers();
-      push('downloading', { size: null, received: 0 });
+      push('downloading', { size: null, received: 0, message: '' });
       lastDownloading = state;
       return downloadResult.promise;
     },
     cancel: () => {
-      const result = moved('available', { size, received: 0 });
-      downloadResult.resolve(lastDownloading);
-      return result;
+      cancelResult = Promise.withResolvers();
+      return cancelResult.promise;
     },
-    install: () => calls.filter((channel) => channel === 'install').length === 1 ? state : moved('installing'),
+    install: () => {
+      installResult = Promise.withResolvers();
+      push('installing', { message: '正在复查发布版本并准备更新。' });
+      return installResult.promise;
+    },
     'open-releases': () => state
   };
   for (const [channel, handler] of Object.entries(handlers)) {
@@ -128,7 +133,11 @@ async function runElectron() {
     assert.fail(`未观察到预期的 ${phase} 界面: ${JSON.stringify(view)}`);
   }
 
-  await win.loadFile(path.join(src, 'console', 'index.html'));
+  const launcher = path.join(src, 'console', 'index.html');
+  const forbidRendererConfirmation = () => execute('window.confirm = () => { throw new Error("不应使用渲染器确认框"); }; void 0;');
+  const installCalls = () => calls.filter((channel) => channel === 'install').length;
+  await win.loadFile(launcher);
+  await forbidRendererConfirmation();
   await click('btnUpdate');
   let view = await waitFor('idle', (observed) => observed.version === 'v0.2.7');
   assert.deepEqual([view.modal, view.focus, view.mode, view.action], [true, 'btnUpdateClose', '安装版', '检查更新']);
@@ -150,11 +159,14 @@ async function runElectron() {
   await waitFor('available', (observed) => observed.releasesEnabled);
   assert.deepEqual(calls, ['status', 'check', 'open-releases']);
 
+  const trustedOffer = { mode: 'portable', targetVersion: '0.2.8', canDownload: true, size };
   await click('btnUpdateAction');
   await waitFor('checking');
-  checkResult.resolve(moved('available', { mode: 'portable', canDownload: true, size }));
+  checkResult.resolve(moved('available', trustedOffer));
   view = await waitFor('available', (observed) => observed.enabled);
-  assert.deepEqual([view.mode, view.action, view.size], ['ZIP 解压绿色版', '下载更新', '100 MiB（104,857,604 字节）']);
+  assert.deepEqual([view.mode, view.action, view.size], ['ZIP 解压绿色版', '更新并重启', '100 MiB（104,857,604 字节）']);
+  assert.match(view.hint, /验证完成后.*询问是否重启安装/);
+  assert.deepEqual(calls, ['status', 'check', 'open-releases', 'check']);
   await click('btnUpdateAction');
   view = await waitFor('downloading', (observed) => !observed.transferHidden);
   assert.deepEqual([view.progress, view.action], [-1, '取消下载']);
@@ -165,34 +177,71 @@ async function runElectron() {
   await waitFor('downloading', (observed) => !observed.modal && observed.focus === 'btnUpdate');
   assert.equal(calls.at(-1), 'download');
   await click('btnUpdate');
+  const cancelRequested = (observed) => !observed.enabled && observed.action === '正在取消…' && calls.at(-1) === 'cancel';
   await click('btnUpdateAction');
+  await waitFor('downloading', cancelRequested);
+  cancelResult.resolve(moved('available', { size, received: 0, message: '下载已取消。' }));
+  downloadResult.resolve(lastDownloading);
   view = await waitFor('available', (observed) => observed.enabled);
-  assert.equal(view.action, '下载更新');
-  assert.equal(calls.at(-1), 'cancel');
+  assert.deepEqual([view.action, view.message, installCalls()], ['更新并重启', '下载已取消。', 0]);
 
   await click('btnUpdateAction');
   await waitFor('downloading');
-  downloadResult.resolve(moved('ready', { size, received: size, canDownload: false }));
+  await click('btnUpdateAction');
+  await waitFor('downloading', cancelRequested);
+  const lateReady = moved('ready', { size, received: size });
+  cancelResult.resolve(lateReady);
+  await waitFor('ready', (observed) => observed.action === '正在完成下载…' && !observed.enabled);
+  assert.equal(installCalls(), 0);
+  downloadResult.resolve(lateReady);
   view = await waitFor('ready', (observed) => observed.enabled);
-  assert.equal(calls.includes('install'), false);
+  assert.equal(installCalls(), 0);
   assert.equal(view.action, '重启并安装');
   assert.match(view.hint, /浮窗播放器将停止/);
-  await execute('window.confirm = () => { throw new Error("不应使用渲染器确认框"); }; void 0;');
-  await click('btnUpdateAction');
+
+  const beforeReload = calls.length;
+  await win.loadFile(launcher);
+  await forbidRendererConfirmation();
+  await click('btnUpdate');
   await waitFor('ready', (observed) => observed.enabled);
-  assert.equal(calls.at(-1), 'install');
+  assert.deepEqual(calls.slice(beforeReload), ['status']);
   await click('btnUpdateAction');
   await waitFor('installing', (observed) => !observed.enabled);
+  installResult.resolve(moved('ready', { message: '' }));
+  await waitFor('ready', (observed) => observed.enabled);
+  assert.deepEqual(calls.slice(beforeReload), ['status', 'install']);
+
+  await click('btnUpdateAction');
+  await waitFor('installing');
+  installResult.resolve(moved('error', { canDownload: false, message: '更新器无法准备安装。' }));
+  view = await waitFor('error', (observed) => observed.enabled);
+  assert.deepEqual([view.message, view.action], ['更新器无法准备安装。', '重试检查']);
+
+  await click('btnUpdateAction');
+  await waitFor('checking');
+  checkResult.resolve(moved('available', trustedOffer));
+  await waitFor('available', (observed) => observed.enabled);
+  await click('btnUpdateAction');
+  await waitFor('downloading');
+  downloadResult.resolve(moved('error', { size, message: '下载中断，请检查网络。' }));
+  view = await waitFor('error', (observed) => observed.enabled);
+  assert.deepEqual([view.message, view.action, installCalls()], ['下载中断，请检查网络。', '重试更新', 2]);
+
+  const beforeRetry = calls.length;
+  await click('btnUpdateAction');
+  await waitFor('downloading');
+  push('ready', { size, received: size });
+  view = await waitFor('ready', (observed) => !observed.enabled);
+  assert.equal(view.action, '正在完成下载…');
+  assert.deepEqual(calls.slice(beforeRetry), ['download']);
+  downloadResult.resolve(state);
+  await waitFor('installing', (observed) => !observed.enabled);
+  assert.deepEqual(calls.slice(beforeRetry), ['download', 'install']);
+  installResult.resolve(moved('installing', { message: '准备完成，正在退出并启动更新器。' }));
   push('updated', { version: '0.2.8' });
   await waitFor('updated', (observed) => observed.version === 'v0.2.8');
   push('current');
   await waitFor('current');
-  push('error', { canDownload: true, message: '下载中断，请检查网络。' });
-  view = await waitFor('error');
-  assert.deepEqual([view.message, view.action], ['下载中断，请检查网络。', '重试下载']);
-  push('error', { canDownload: false, message: '连接失败，请检查网络。' });
-  view = await waitFor('error', (observed) => observed.action === '重试检查');
-  assert.equal(view.message, '连接失败，请检查网络。');
 
   await execute('window.receivedUpdates = []; window.stopUpdates = window.api.onUpdateState((...args) => window.receivedUpdates.push(args)); void 0;');
   push('unsupported', { mode: null, message: '自解压绿色版不支持应用内更新。' });
@@ -208,5 +257,5 @@ async function runElectron() {
   push('idle');
   await waitFor('idle');
   assert.deepEqual(await execute('window.receivedUpdates'), receivedUpdates);
-  console.log('PASS 启动器更新界面：离线初始化、10 个状态、取消、安装确认交给主进程、官方发布页、纯文本和 IPC');
+  console.log('PASS 启动器更新界面：一键更新、下载/安装取消、已下载启动、错误重试、主进程确认、安全发布页和纯文本');
 }
