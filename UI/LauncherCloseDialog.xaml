@@ -1,0 +1,65 @@
+<Window x:Class="Gifa.UI.LauncherCloseDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:Gifa.UI"
+        Title="关闭启动器" Width="438" SizeToContent="Height" WindowStartupLocation="CenterOwner"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
+        ShowInTaskbar="False" Topmost="True" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="13">
+    <Window.Resources>
+        <Style x:Key="RememberCheckBox" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <DockPanel Background="Transparent" MinHeight="22">
+                            <Border x:Name="Box" Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center"
+                                    CornerRadius="4" BorderThickness="1" Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource StrongBorderBrush}">
+                                <ui:LineIcon x:Name="Tick" Symbol="check" Width="12" Height="12" Visibility="Collapsed"
+                                             Foreground="{DynamicResource AccentTextBrush}" />
+                            </Border>
+                            <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True" />
+                        </DockPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentLabelBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Border Background="{DynamicResource DialogBrush}" BorderBrush="{DynamicResource StrongBorderBrush}"
+            BorderThickness="1" CornerRadius="10" KeyboardNavigation.TabNavigation="Cycle">
+        <StackPanel>
+            <DockPanel Margin="16,15,16,0">
+                <ui:LineIcon Symbol="player" Width="17" Height="17" VerticalAlignment="Center" Margin="0,0,8,0"
+                             Foreground="{DynamicResource AccentLabelBrush}" />
+                <TextBlock Text="关闭启动器" FontWeight="SemiBold" FontSize="16" />
+            </DockPanel>
+            <StackPanel Margin="16,10,16,14">
+                <TextBlock Text="关闭程序会停止跟跑；隐藏到托盘会保留播放浮窗和快捷键。" TextWrapping="Wrap"
+                           Foreground="{DynamicResource SecondaryTextBrush}" LineHeight="20" />
+                <CheckBox x:Name="RememberChoice" Content="不再提醒，记住本次选择" Style="{StaticResource RememberCheckBox}"
+                          HorizontalAlignment="Left" Margin="0,13,0,0" />
+                <TextBlock Text="以后可在「浮窗设置」里更改关闭行为。" Foreground="{DynamicResource MutedBrush}" Margin="24,3,0,0" />
+            </StackPanel>
+            <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="16,10">
+                <DockPanel>
+                    <Button x:Name="CancelButton" DockPanel.Dock="Left" Content="取消" IsCancel="True"
+                            Style="{StaticResource QuietButton}" Margin="0" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button x:Name="ExitButton" Content="关闭程序" Style="{StaticResource DangerButton}" Click="ExitClicked" />
+                        <Button x:Name="HideButton" Content="隐藏到托盘" Style="{StaticResource PrimaryButton}" Click="HideClicked" Margin="4,0,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </StackPanel>
+    </Border>
+</Window>

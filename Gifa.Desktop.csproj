@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>Gifa</RootNamespace>
+    <AssemblyName>GIFA-CSharp</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <Nullable>enable</Nullable>
+    <Version>0.3.0</Version>
+    <Product>GIFA 原神跟跑助手 · C#</Product>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Tests\**;Tools\**;output\**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" GeneratePathProperty="true" />
+    <EmbeddedResource Include="Playback\VideoBridge.js" LogicalName="Gifa.VideoBridge.js" />
+    <Resource Include="Assets\brand-mark.png" />
+    <Content Include="Assets\icon.ico;LICENSE;NOTICE" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CollectPublishLicenses" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="LICENSES\MIT-legacy.txt" RelativePath="LICENSES\MIT-legacy.txt" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="$(PkgMicrosoft_Web_WebView2)\LICENSE.txt" RelativePath="LICENSES\WebView2-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="$(PkgMicrosoft_Web_WebView2)\NOTICE.txt" RelativePath="LICENSES\WebView2-NOTICE.txt" CopyToPublishDirectory="PreserveNewest" />
+      <_CoreLicensePack Include="@(ResolvedRuntimePack)" Condition="'$(SelfContained)' == 'true' and '%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'" />
+      <_DesktopLicensePack Include="@(ResolvedRuntimePack)" Condition="'$(SelfContained)' == 'true' and '%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.WindowsDesktop.App'" />
+      <ResolvedFileToPublish Include="@(_CoreLicensePack->'%(PackageDirectory)\LICENSE.TXT')" RelativePath="LICENSES\dotnet-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="@(_CoreLicensePack->'%(PackageDirectory)\THIRD-PARTY-NOTICES.TXT')" RelativePath="LICENSES\dotnet-THIRD-PARTY-NOTICES.txt" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="@(_DesktopLicensePack->'%(PackageDirectory)\LICENSE')" RelativePath="LICENSES\WindowsDesktop-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+  <Target Name="CreatePortableLayout" AfterTargets="ComputeFilesToPublish" DependsOnTargets="CollectPublishLicenses" Condition="'$(GifaPortableLayout)' == 'true'">
+    <Error Condition="'$(RuntimeIdentifier)' != 'win-x64' or '$(SelfContained)' != 'true' or '$(PublishSingleFile)' == 'true' or !Exists('$(AppHostSourcePath)')"
+           Text="The portable layout requires a Windows x64 self-contained publish with an app host." />
+    <PropertyGroup>
+      <PortableAppHost>$(IntermediateOutputPath)portable-apphost.exe</PortableAppHost>
+    </PropertyGroup>
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                   AppHostDestinationPath="$(PortableAppHost)"
+                   AppBinaryName="runtime\$(AssemblyName)$(TargetExt)"
+                   IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                   WindowsGraphicalUserInterface="true"
+                   DotNetSearchLocations="AppLocal" />
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="$(AppHostIntermediatePath);$(AppHostForPublishIntermediatePath)" />
+      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)">
+        <RelativePath>runtime\%(ResolvedFileToPublish.RelativePath)</RelativePath>
+      </ResolvedFileToPublish>
+      <ResolvedFileToPublish Include="$(PortableAppHost)" RelativePath="$(AssemblyName).exe" CopyToPublishDirectory="Always" />
+    </ItemGroup>
+  </Target>
+</Project>

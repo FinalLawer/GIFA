@@ -1,0 +1,166 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Style x:Key="ChromeFocus" TargetType="Control">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate><Border BorderBrush="#49B2FC" BorderThickness="1" CornerRadius="5" Margin="-1" /></ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="ChromeButton" TargetType="Button">
+    <Setter Property="Height" Value="22" />
+    <Setter Property="Width" Value="26" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="Foreground" Value="#8D8D99" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource ChromeFocus}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Background" Value="#17FFFFFF" /><Setter Property="Foreground" Value="#ECEAE6" />
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="ChromeClose" TargetType="Button" BasedOn="{StaticResource ChromeButton}">
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Background" Value="#D13438" /><Setter Property="Foreground" Value="White" />
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="ChromeMini" TargetType="Button" BasedOn="{StaticResource ChromeButton}">
+    <Setter Property="Width" Value="Auto" /><Setter Property="MinWidth" Value="34" />
+    <Setter Property="Padding" Value="6,0" /><Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="#C6C5CC" /><Setter Property="Background" Value="#0FFFFFFF" />
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#21FFFFFF" /></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="ChromePlay" TargetType="Button" BasedOn="{StaticResource ChromeButton}">
+    <Setter Property="Width" Value="28" /><Setter Property="Height" Value="24" />
+    <Setter Property="Foreground" Value="#49B2FC" /><Setter Property="Background" Value="#2949B2FC" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border Background="{TemplateBinding Background}" CornerRadius="6">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Background" Value="#4D49B2FC" /><Setter Property="Foreground" Value="#49B2FC" />
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="ChromePrimary" TargetType="Button" BasedOn="{StaticResource ChromeButton}">
+    <Setter Property="Height" Value="26" /><Setter Property="Width" Value="Auto" />
+    <Setter Property="Padding" Value="14,0" /><Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="#0B2438" /><Setter Property="Background" Value="#49B2FC" />
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Background" Value="#6CC3FF" /><Setter Property="Foreground" Value="#0B2438" />
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="ChromeGhost" TargetType="Button" BasedOn="{StaticResource ChromeButton}">
+    <Setter Property="Height" Value="26" /><Setter Property="Width" Value="Auto" />
+    <Setter Property="Padding" Value="12,0" /><Setter Property="Foreground" Value="#C6C5CC" />
+    <Setter Property="BorderThickness" Value="1" /><Setter Property="BorderBrush" Value="#17FFFFFF" />
+    <Setter Property="Background" Value="#0DFFFFFF" />
+  </Style>
+  <Style x:Key="ChromeUrl" TargetType="TextBox">
+    <Setter Property="Height" Value="26" /><Setter Property="FontSize" Value="11.5" />
+    <Setter Property="Foreground" Value="#ECEAE6" /><Setter Property="CaretBrush" Value="#ECEAE6" />
+    <Setter Property="SelectionBrush" Value="#49B2FC" /><Setter Property="Padding" Value="8,0" />
+    <Setter Property="Background" Value="#0DFFFFFF" /><Setter Property="BorderBrush" Value="#17FFFFFF" />
+    <Setter Property="BorderThickness" Value="1" /><Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="TextBox">
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" CornerRadius="5">
+            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" Focusable="False" />
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="IsKeyboardFocusWithin" Value="True">
+        <Setter Property="BorderBrush" Value="#9949B2FC" /><Setter Property="Background" Value="#14FFFFFF" />
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="ChromeOption" TargetType="ComboBoxItem">
+    <Setter Property="Foreground" Value="#ECEAE6" /><Setter Property="Background" Value="Transparent" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ComboBoxItem">
+          <Border Background="{TemplateBinding Background}" Padding="5,3">
+            <ContentPresenter VerticalAlignment="Center" />
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#1F5F96" /></Trigger>
+      <Trigger Property="IsHighlighted" Value="True"><Setter Property="Background" Value="#335C79" /></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="ChromeSelect" TargetType="ComboBox">
+    <Setter Property="Height" Value="22" /><Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="#ECEAE6" /><Setter Property="Background" Value="#23252C" />
+    <Setter Property="BorderBrush" Value="#17FFFFFF" /><Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Cursor" Value="Hand" /><Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource ChromeFocus}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ComboBox">
+          <Grid>
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5">
+              <Grid Margin="4,0,5,0">
+                <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" Margin="0,0,13,0"
+                                  VerticalAlignment="Center" ClipToBounds="True" />
+                <Path Width="8" Height="5" HorizontalAlignment="Right" VerticalAlignment="Center"
+                      Stroke="#C6C5CC" StrokeThickness="1" Data="M 1,1 L 4,4 L 7,1" />
+              </Grid>
+            </Border>
+            <ToggleButton Focusable="False" ClickMode="Press" Background="Transparent"
+                          IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+              <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent" /></ControlTemplate></ToggleButton.Template>
+            </ToggleButton>
+            <Popup x:Name="PART_Popup" Placement="Bottom" Focusable="False" AllowsTransparency="True"
+                   IsOpen="{TemplateBinding IsDropDownOpen}">
+              <Border Background="#23252C" BorderBrush="#494B56" BorderThickness="1" CornerRadius="4"
+                      MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxWidth="360">
+                <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto" CanContentScroll="True">
+                  <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
+                </ScrollViewer>
+              </Border>
+            </Popup>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter Property="BorderBrush" Value="#38FFFFFF" /></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+</ResourceDictionary>
