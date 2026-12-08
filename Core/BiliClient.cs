@@ -190,7 +190,7 @@ public sealed class BiliClient : IDisposable
     {
         var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(mediaType));
-        request.Headers.UserAgent.ParseAdd("GIFA-CSharp/1.0");
+        request.Headers.UserAgent.ParseAdd("GIFA/1.0");
         return request;
     }
 

@@ -11,13 +11,13 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'The GIFA C# installer must be built on Windows.' }
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'The GIFA installer must be built on Windows.' }
 $Version = ([xml][IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Gifa.Desktop.csproj'))).SelectSingleNode('/Project/PropertyGroup/Version').InnerText
 if ($Version -notmatch '^\d{1,5}\.\d{1,5}\.\d{1,5}$' -or ($Version.Split('.') | Where-Object { [int]$_ -gt 65535 })) {
   throw 'The project version must be three numeric Windows version components.'
 }
-$Artifact = if ($TestVariant) { "GIFA-CSharp-$Version-win-x64-InstallerTest.exe" } else { "GIFA-CSharp-$Version-win-x64-Setup.exe" }
-if (-not $Output) { $Output = Join-Path (Split-Path -Parent $PSScriptRoot) $(if ($TestVariant) { 'GIFA-CSharp-artifacts\installer-test' } else { 'GIFA-CSharp-artifacts\installer' }) }
+$Artifact = if ($TestVariant) { "GIFA-$Version-win-x64-InstallerTest.exe" } else { "GIFA-$Version-win-x64-Setup.exe" }
+if (-not $Output) { $Output = Join-Path (Split-Path -Parent $PSScriptRoot) $(if ($TestVariant) { 'GIFA-artifacts\installer-test' } else { 'GIFA-artifacts\installer' }) }
 $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 if (Test-Path -LiteralPath $Destination) { throw 'Use a new installer output directory.' }
 if ($TestRoot) {
@@ -66,9 +66,24 @@ function Add-PayloadEntries([string]$Directory, [string]$Relative, [Collections.
   }
 }
 
+function Get-PayloadLayout([string[]]$Files) {
+  $Hasher = [Security.Cryptography.SHA256]::Create()
+  try {
+    [BitConverter]::ToString($Hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes(($Files -join "`n").ToLowerInvariant()))).Replace('-','')
+  } finally {
+    $Hasher.Dispose()
+  }
+}
+
 function Write-PayloadInclude([string]$Payload, [string]$IncludePath) {
-  $Required = @('GIFA-CSharp.exe','runtime\GIFA-CSharp.dll','runtime\GIFA-CSharp.runtimeconfig.json','runtime\coreclr.dll',
-    'runtime\hostfxr.dll','runtime\WebView2Loader.dll','runtime\Assets\GIFA-GamepadPoller.exe','runtime\LICENSE','runtime\NOTICE')
+  $LegacyNames = [ordered]@{
+    'GIFA.exe' = 'GIFA-CSharp.exe'
+    'runtime\GIFA.dll' = 'runtime\GIFA-CSharp.dll'
+    'runtime\GIFA.deps.json' = 'runtime\GIFA-CSharp.deps.json'
+    'runtime\GIFA.runtimeconfig.json' = 'runtime\GIFA-CSharp.runtimeconfig.json'
+  }
+  $Required = @($LegacyNames.Keys) + @('runtime\coreclr.dll', 'runtime\hostfxr.dll', 'runtime\WebView2Loader.dll',
+    'runtime\Assets\GIFA-GamepadPoller.exe', 'runtime\LICENSE', 'runtime\NOTICE')
   if (-not (Test-Path -LiteralPath $Payload -PathType Container) -or
       (Get-Item -LiteralPath $Payload -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
     throw 'A real, self-contained portable publish directory is required.'
@@ -77,29 +92,59 @@ function Write-PayloadInclude([string]$Payload, [string]$IncludePath) {
   $Files = [Collections.Generic.List[string]]::new()
   Add-PayloadEntries $Payload '' $Directories $Files
   if (@(Get-ChildItem -LiteralPath $Payload -Force).Count -ne 2 -or -not $Directories.Contains('runtime')) {
-    throw 'The portable root must contain only GIFA-CSharp.exe and runtime.'
+    throw 'The portable root must contain only GIFA.exe and runtime.'
   }
   foreach ($Name in $Required) {
     if (-not $Files.Contains($Name)) { throw "Missing required portable payload: $Name" }
+  }
+  foreach ($Name in $LegacyNames.Values) {
+    if ($Files -contains $Name -or $Directories -contains $Name) { throw "Unexpected legacy path in portable payload: $Name" }
   }
   foreach ($Name in @('LICENSE','NOTICE')) {
     if ((Get-FileHash -LiteralPath (Join-Path $Payload "runtime\$Name")).Hash -ne
         (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $Name)).Hash) { throw "The portable $Name does not match the repository." }
   }
-  Assert-X64Image (Join-Path $Payload 'GIFA-CSharp.exe')
+  Assert-X64Image (Join-Path $Payload 'GIFA.exe')
   Assert-X64Image (Join-Path $Payload 'runtime\coreclr.dll')
   Assert-X64Image (Join-Path $Payload 'runtime\WebView2Loader.dll')
 
-  $LayoutHasher = [Security.Cryptography.SHA256]::Create()
-  try {
-    $Layout = [BitConverter]::ToString($LayoutHasher.ComputeHash([Text.Encoding]::UTF8.GetBytes(($Files -join "`n").ToLowerInvariant()))).Replace('-','')
-  } finally {
-    $LayoutHasher.Dispose()
+  $Layout = Get-PayloadLayout $Files
+  $LegacyFiles = foreach ($Name in $Files) {
+    if ($LegacyNames.Contains($Name)) { $LegacyNames[$Name] } else { $Name }
   }
+  $LegacyLayout = Get-PayloadLayout $LegacyFiles
   $PayloadBytes = ($Files | ForEach-Object { (Get-Item -LiteralPath (Join-Path $Payload $_)).Length } | Measure-Object -Sum).Sum
   $Lines = [Collections.Generic.List[string]]::new()
   $Lines.Add("!define PAYLOAD_LAYOUT $Layout")
   $Lines.Add("!define PAYLOAD_SIZE_KB $([math]::Ceiling($PayloadBytes / 1KB))")
+  if ($LegacyLayout -eq '7083D24723C14A0AA5F393A30BC3F001352BCBBE72DBAA8A5C3A32977B893406') {
+    $Lines.Add("!define LEGACY_PAYLOAD_LAYOUT $LegacyLayout")
+    $Lines.Add('!macro CheckLegacyPayload PREFIX')
+    foreach ($Name in $LegacyNames.Values) {
+      $Lines.Add(('  !insertmacro CheckFile "${{PREFIX}}" "$INSTDIR\{0}"' -f $Name))
+      $Lines.Add('  ${If} $RenameUpgrade == 1')
+      $Lines.Add('  ${AndIf} $Attributes == -1')
+      $Lines.Add('    !insertmacro Fail 2 "$(DifferentLayout)"')
+      $Lines.Add('  ${EndIf}')
+    }
+    $Lines.Add('!macroend')
+    $Lines.Add('!macro CheckRenamedTargets')
+    foreach ($Name in $LegacyNames.Keys) {
+      $Lines.Add(('  !insertmacro CheckShortcut "" "$INSTDIR\{0}"' -f $Name))
+      $Lines.Add('  ${If} $Attributes != -1')
+      $Lines.Add('    !insertmacro Fail 2 "$(RenamePathOccupied)"')
+      $Lines.Add('  ${EndIf}')
+    }
+    $Lines.Add('!macroend')
+    $Lines.Add('!macro DeleteLegacyPayload FAIL_LABEL')
+    foreach ($Name in $LegacyNames.Values) {
+      $Lines.Add(('  IfFileExists "$INSTDIR\{0}" 0 +4' -f $Name))
+      $Lines.Add(('  StrCpy $InstallStep "$(RemoveLegacyFileStep)$\r$\n$INSTDIR\{0}"' -f $Name))
+      $Lines.Add(('  Delete "$INSTDIR\{0}"' -f $Name))
+      $Lines.Add('  IfErrors ${FAIL_LABEL}')
+    }
+    $Lines.Add('!macroend')
+  }
   $Lines.Add('!macro CheckPayload PREFIX')
   foreach ($Name in $Directories) { $Lines.Add(('  !insertmacro CheckDirectory "${{PREFIX}}" "$INSTDIR\{0}"' -f $Name)) }
   foreach ($Name in $Files) { $Lines.Add(('  !insertmacro CheckFile "${{PREFIX}}" "$INSTDIR\{0}"' -f $Name)) }
@@ -109,10 +154,13 @@ function Write-PayloadInclude([string]$Payload, [string]$IncludePath) {
   foreach ($Name in $Files) {
     $Parent = [IO.Path]::GetDirectoryName($Name)
     if ($InstallParent -ne $Parent) {
-      $Lines.Add(('  SetOutPath "$INSTDIR{0}"' -f $(if ($Parent) { "\$Parent" })))
+      $RelativeFolder = if ($Parent) { "\$Parent" } else { '' }
+      $Lines.Add(('  StrCpy $InstallStep "$(InstallDirectoryStep)$\r$\n$INSTDIR{0}"' -f $RelativeFolder))
+      $Lines.Add(('  SetOutPath "$INSTDIR{0}"' -f $RelativeFolder))
       $Lines.Add('  IfErrors install_failed')
       $InstallParent = $Parent
     }
+    $Lines.Add(('  StrCpy $InstallStep "$(InstallFileStep)$\r$\n$INSTDIR\{0}"' -f $Name))
     $Lines.Add(('  File "${{PAYLOAD_DIR}}\{0}"' -f $Name))
     $Lines.Add('  IfErrors install_failed')
   }

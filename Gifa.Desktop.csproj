@@ -9,14 +9,15 @@
     <SelfContained>false</SelfContained>
     <PlatformTarget>x64</PlatformTarget>
     <RootNamespace>Gifa</RootNamespace>
-    <AssemblyName>GIFA-CSharp</AssemblyName>
+    <AssemblyName>GIFA</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
     <ImplicitUsings>disable</ImplicitUsings>
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <Nullable>enable</Nullable>
     <Version>0.3.0</Version>
-    <Product>GIFA 原神跟跑助手 · C#</Product>
+    <Product>GIFA</Product>
+    <Description>原神跟跑助手</Description>
     <DefaultItemExcludes>$(DefaultItemExcludes);Tests\**;Tools\**;output\**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>

@@ -48,13 +48,13 @@ internal sealed class UpdatePanel : IDisposable
         body.Children.Add(feedback);
         hint.Margin = new Thickness(0, 4, 0, 0);
         hint.Text = current is null ? "无法确认本机版本，仅可访问官方发布页。" : updates.HasTrustConfiguration
-            ? "仅在点击后检查；不会自动安装。" : "此构建未配置受信的 C# 公钥，请从官方发布页手动更新。";
+            ? "仅在点击后检查；不会自动安装。" : "此构建未配置受信的更新公钥，请从官方发布页手动更新。";
         body.Children.Add(hint);
 
         var facts = new UniformGrid { Columns = 4, Margin = new Thickness(0, 12, 0, 0) };
         facts.Children.Add(Fact("当前版本", SettingsRows.Text(FormatVersion(current))));
         facts.Children.Add(Fact("最新版本", latestVersion));
-        facts.Children.Add(Fact("版本类型", SettingsRows.Text("C# · Windows x64 ZIP")));
+        facts.Children.Add(Fact("版本类型", SettingsRows.Text("Windows x64 ZIP")));
         facts.Children.Add(Fact("下载大小", downloadSize));
         facts.SizeChanged += (_, args) =>
         {
@@ -128,7 +128,7 @@ internal sealed class UpdatePanel : IDisposable
         officialPage = ReleaseUpdates.ReleasePage();
         latestVersion.Text = downloadSize.Text = "—";
         SetUpdateAvailable(false);
-        SetPhase(Phase.Checking, "正在检查 C# 版官方发行…");
+        SetPhase(Phase.Checking, "正在检查官方发行…");
         var result = await updates.CheckAsync(current, cancellationToken);
         if (disposed) return;
         cancellationToken.ThrowIfCancellationRequested();
@@ -136,17 +136,17 @@ internal sealed class UpdatePanel : IDisposable
         offer = result.Offer;
         latestVersion.Text = FormatVersion(result.Latest);
         downloadSize.Text = FormatSize(offer?.Size);
-        string version = $"C# {FormatVersion(result.Latest)}";
+        string version = $"GIFA {FormatVersion(result.Latest)}";
         var (next, message) = result.State switch
         {
-            ReleaseState.None => (Phase.NoRelease, "官方发布页暂无符合约定的 C# 正式版。"),
-            ReleaseState.Current => (Phase.Current, $"未发现更新的 C# 正式版（官方发行：{version}）。"),
+            ReleaseState.None => (Phase.NoRelease, "官方发布页暂无符合约定的正式版。"),
+            ReleaseState.Current => (Phase.Current, $"未发现更新（官方发行：{version}）。"),
             ReleaseState.NoArchive => (Phase.Available, $"{version} 没有符合约定的 Windows x64 ZIP。"),
             ReleaseState.NoTrust => (Phase.Available, $"发现 {version}，只能从官方发布页手动更新。"),
-            ReleaseState.NoManifest => (Phase.Available, $"{version} 未发布 C# 签名清单，不能在应用内下载。"),
+            ReleaseState.NoManifest => (Phase.Available, $"{version} 未发布签名清单，不能在应用内下载。"),
             ReleaseState.Rejected => (Phase.Available, $"{version} 的签名清单校验失败，不能在应用内下载。"),
             ReleaseState.Verified => (Phase.Available, $"{version} 的发布签名已验证。可保存 ZIP；不会自动安装。"),
-            _ => (Phase.Error, "无法确认 C# 发行状态。")
+            _ => (Phase.Error, "无法确认发行状态。")
         };
         SetUpdateAvailable(result.Latest is { } latest && latest > current);
         SetPhase(next, message);
@@ -155,7 +155,7 @@ internal sealed class UpdatePanel : IDisposable
     private async Task SaveAsync(CancellationToken cancellationToken)
     {
         if (current is null || offer is not { } selected) return;
-        var dialog = new OpenFolderDialog { Title = "选择保存 C# 版 ZIP 的文件夹（不会安装）" };
+        var dialog = new OpenFolderDialog { Title = "选择保存 GIFA ZIP 的文件夹（不会安装）" };
         var owner = Window.GetWindow(view);
         if ((owner is null ? dialog.ShowDialog() : dialog.ShowDialog(owner)) != true) return;
         cancellationToken.ThrowIfCancellationRequested();
@@ -165,7 +165,7 @@ internal sealed class UpdatePanel : IDisposable
 
         offer = null;
         progressText.Text = "正在复查发布签名、下载并校验 ZIP…";
-        SetPhase(Phase.Downloading, $"正在获取 C# v{selected.Version}…");
+        SetPhase(Phase.Downloading, $"正在获取 GIFA v{selected.Version}…");
         byte[] bytes = await updates.DownloadAsync(current, selected, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         progressText.Text = "校验通过，正在保存 ZIP…";
@@ -176,7 +176,7 @@ internal sealed class UpdatePanel : IDisposable
 
     private static async Task SaveNewZipAsync(string directory, string name, byte[] bytes, CancellationToken cancellationToken)
     {
-        string partial = Path.Combine(directory, $".gifa-csharp-{Guid.NewGuid():N}.partial");
+        string partial = Path.Combine(directory, $".gifa-{Guid.NewGuid():N}.partial");
         bool created = false;
         try
         {
@@ -220,7 +220,7 @@ internal sealed class UpdatePanel : IDisposable
         catch (ObjectDisposedException) when (disposed) { }
         catch (Exception error) when (error is HttpRequestException or IOException or JsonException)
         {
-            SetPhase(Phase.Error, "无法获取 C# 更新信息，请检查网络或打开官方发布页。");
+            SetPhase(Phase.Error, "无法获取更新信息，请检查网络或打开官方发布页。");
         }
         finally
         {
@@ -235,7 +235,7 @@ internal sealed class UpdatePanel : IDisposable
         try { using var browser = Process.Start(new ProcessStartInfo(officialPage.AbsoluteUri) { UseShellExecute = true }); }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException)
         {
-            SetFeedback("无法打开浏览器，请手动访问 GitHub 上 FinalLawer/GIFA 的发布页，仅选 C# 版 ZIP。");
+            SetFeedback("无法打开浏览器，请手动访问 GitHub 上 FinalLawer/GIFA 的发布页，选择正式版 ZIP。");
         }
     }
 

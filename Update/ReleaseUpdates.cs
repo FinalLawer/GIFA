@@ -20,7 +20,8 @@ internal sealed class ReleaseUpdates : IDisposable
     private const string ApiRoot = "https://api.github.com/repos/" + Repo + "/releases";
     private const string Product = "GIFA-CSharp";
     private const string TagPrefix = "csharp-v";
-    private const string ManifestName = Product + "-update.json";
+    private const string AssetPrefix = "GIFA";
+    private const string ManifestName = AssetPrefix + "-update.json";
     private const string PinnedPublicKey = "";
     private const int PageSize = 30, PageLimit = 5;
     private const int PageBytes = 2 * 1024 * 1024, ManifestBytes = 64 * 1024, ArchiveBytes = 64 * 1024 * 1024;
@@ -43,7 +44,7 @@ internal sealed class ReleaseUpdates : IDisposable
 
     internal bool HasTrustConfiguration => publicKey.Length != 0;
     internal static Uri ReleasePage(Version? version = null) => version is null
-        ? new Uri(WebRoot + "?q=GIFA-CSharp") : new Uri($"{WebRoot}/tag/{TagPrefix}{version}");
+        ? new Uri(WebRoot + "?q=" + TagPrefix) : new Uri($"{WebRoot}/tag/{TagPrefix}{version}");
 
     internal static Version? ParseVersion(string? text) => text is { Length: >= 5 and <= 17 } &&
         Version.TryParse(text, out var version) && version.Build >= 0 && version.Revision < 0 &&
@@ -58,7 +59,7 @@ internal sealed class ReleaseUpdates : IDisposable
         if (latest is not { } release) return new(ReleaseState.None);
         if (release.Version <= current) return new(ReleaseState.Current, release.Version);
 
-        string zipName = $"{Product}-{release.Version}-win-x64.zip";
+        string zipName = $"{AssetPrefix}-{release.Version}-win-x64.zip";
         var zip = FindAsset(release.Entry, release.Version, zipName, ArchiveBytes);
         if (zip is null) return new(ReleaseState.NoArchive, release.Version);
         using var trust = OpenTrust(publicKey);
@@ -75,7 +76,7 @@ internal sealed class ReleaseUpdates : IDisposable
 
     internal async Task<byte[]> DownloadAsync(Version current, VerifiedUpdate offer, CancellationToken cancellationToken)
     {
-        if (!HasTrustConfiguration) throw new UpdateFailure("此构建没有受信的 C# 更新公钥。");
+        if (!HasTrustConfiguration) throw new UpdateFailure("此构建没有受信的更新公钥。");
         var check = await CheckAsync(current, cancellationToken).ConfigureAwait(false);
         if (check.Offer is not { } latest || latest != offer)
             throw new UpdateFailure("发行版本或签名已变更，请重新检查更新。");
@@ -115,7 +116,7 @@ internal sealed class ReleaseUpdates : IDisposable
                 if (tag is null || !tag.StartsWith(TagPrefix, StringComparison.Ordinal) ||
                     ParseVersion(tag[TagPrefix.Length..]) is not { } version ||
                     !HasFalse(entry, "prerelease") || !HasFalse(entry, "draft")) continue;
-                if (!seen.Add(version)) throw new UpdateFailure("GitHub 返回了重复的 C# 发行标签，请重试。");
+                if (!seen.Add(version)) throw new UpdateFailure("GitHub 返回了重复的发行标签，请重试。");
                 if (latest is null || version > latest.Value.Version) latest = (version, entry.Clone());
             }
             if (entries.GetArrayLength() < PageSize) return latest;
@@ -137,7 +138,7 @@ internal sealed class ReleaseUpdates : IDisposable
                 !ReadInt(item, "size", out int size) || size < 1 || size > limit ||
                 (item.TryGetProperty("digest", out var digestField) && digestField.ValueKind != JsonValueKind.Null &&
                     !(digest is { Length: 71 } && digest.StartsWith("sha256:", StringComparison.Ordinal) && IsHash(digest[7..]))))
-                throw new UpdateFailure("GitHub 返回的 C# 发行资产信息无效。");
+                throw new UpdateFailure("GitHub 返回的发行资产信息无效。");
             asset = new(name, size, digest, new Uri(url));
         }
         return asset;

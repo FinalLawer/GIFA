@@ -37,7 +37,7 @@ internal sealed class DanmakuSource : IDisposable
         using var request = new HttpRequestMessage(HttpMethod.Get,
             $"https://api.bilibili.com/x/v1/dm/list.so?oid={cid.ToString(CultureInfo.InvariantCulture)}");
         request.Headers.Accept.ParseAdd("application/xml, text/xml, */*");
-        request.Headers.UserAgent.ParseAdd("GIFA-CSharp/1.0");
+        request.Headers.UserAgent.ParseAdd("GIFA/1.0");
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
             .ConfigureAwait(false);
         response.EnsureSuccessStatusCode();

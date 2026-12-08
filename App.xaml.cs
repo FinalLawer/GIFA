@@ -31,7 +31,7 @@ public partial class App : Application
             instance = new Mutex(false, "Local\\GifaCSharp-" + key);
             try { ownsInstance = instance.WaitOne(args.Args.Contains("--elevated") ? 5000 : 0); }
             catch (AbandonedMutexException) { ownsInstance = true; }
-            if (!ownsInstance) { if (report is null) MessageBox.Show("这一套 C# 版配置已在运行。", "GIFA C#"); Shutdown(1); return; }
+            if (!ownsInstance) { if (report is null) MessageBox.Show("GIFA 已使用这套配置运行。", "GIFA"); Shutdown(1); return; }
             session = new DesktopSession(this, folder, verification: report is not null);
             session.ShowLauncher();
             if (report is not null)
@@ -46,7 +46,7 @@ public partial class App : Application
         }
         catch (Exception error)
         {
-            if (report is null) MessageBox.Show(error.Message, "GIFA C# 启动失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (report is null) MessageBox.Show(error.Message, "GIFA 启动失败", MessageBoxButton.OK, MessageBoxImage.Error);
             else if (!File.Exists(report)) await File.WriteAllTextAsync(report, System.Text.Json.JsonSerializer.Serialize(new { ok = false, error = error.ToString() }));
             if (session is null) Shutdown(1);
             else session.Exit(1);

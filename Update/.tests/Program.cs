@@ -9,8 +9,8 @@ using Gifa.Update;
 const string feedUrl = "https://api.github.com/repos/FinalLawer/GIFA/releases?per_page=30&page=1";
 const string cdnUrl = "https://release-assets.githubusercontent.com/mock/manifest?mock=1";
 const string tag = "csharp-v0.10.0";
-const string zipName = "GIFA-CSharp-0.10.0-win-x64.zip";
-const string manifestName = "GIFA-CSharp-update.json";
+const string zipName = "GIFA-0.10.0-win-x64.zip";
+const string manifestName = "GIFA-update.json";
 var current = new Version(0, 3, 0);
 var target = new Version(0, 10, 0);
 var cancellation = CancellationToken.None;
@@ -42,8 +42,8 @@ using (var onlyElectron = new ReleaseUpdates(new MockFeed(url => url == feedUrl 
 using (var unchanged = new ReleaseUpdates(new MockFeed(url => url == feedUrl ? Json(fullFeed) : Unexpected(url)), publicKey))
     Require((await unchanged.CheckAsync(target, cancellation)).State == ReleaseState.Current, "Same or older releases do not fetch assets");
 using (var noArchive = new ReleaseUpdates(new MockFeed(url => url == feedUrl
-    ? Json(JsonSerializer.Serialize(new[] { Release(tag, [Asset(tag, "GIFA-0.10.0-win-x64.zip", 1)]) })) : Unexpected(url)), publicKey))
-    Require((await noArchive.CheckAsync(current, cancellation)).State == ReleaseState.NoArchive, "Electron ZIP cannot match C# even on a C# tag");
+    ? Json(JsonSerializer.Serialize(new[] { Release(tag, [Asset(tag, "GIFA-CSharp-0.10.0-win-x64.zip", 1)]) })) : Unexpected(url)), publicKey))
+    Require((await noArchive.CheckAsync(current, cancellation)).State == ReleaseState.NoArchive, "An obsolete archive name cannot match the formal release");
 using (var badLocation = new ReleaseUpdates(new MockFeed(url => url == feedUrl
     ? Json(JsonSerializer.Serialize(new[] { Release(tag, [Asset(tag, zipName, archive.Length, url: "https://example.invalid/file.zip")]) }))
     : Unexpected(url)), publicKey))

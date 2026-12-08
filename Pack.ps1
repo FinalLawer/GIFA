@@ -8,18 +8,18 @@ if ((Test-Path -LiteralPath $Destination) -or $Destination.StartsWith($Source + 
 if ((Get-Item -LiteralPath $Source -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
   throw 'Publish directory must not be a link.'
 }
-$App = Join-Path $Source 'GIFA-CSharp.exe'
+$App = Join-Path $Source 'GIFA.exe'
 $Runtime = Join-Path $Source 'runtime'
 $Payload = $Source
 if (Test-Path -LiteralPath $Runtime -PathType Container) {
   $Payload = $Runtime
-  if (@(Get-ChildItem -LiteralPath $Source -Force | Where-Object { $_.Name -notin @('GIFA-CSharp.exe','runtime') }).Count) {
+  if (@(Get-ChildItem -LiteralPath $Source -Force | Where-Object { $_.Name -notin @('GIFA.exe','runtime') }).Count) {
     throw 'The portable directory must contain only the launcher and runtime directory.'
   }
   if (-not (Test-Path -LiteralPath (Join-Path $Runtime 'coreclr.dll') -PathType Leaf)) { throw 'The portable runtime is missing.' }
 }
 $Helper = Join-Path $Payload 'Assets\GIFA-GamepadPoller.exe'
-if (-not (Test-Path -LiteralPath $App -PathType Leaf) -or -not (Test-Path -LiteralPath (Join-Path $Payload 'GIFA-CSharp.dll') -PathType Leaf) -or
+if (-not (Test-Path -LiteralPath $App -PathType Leaf) -or -not (Test-Path -LiteralPath (Join-Path $Payload 'GIFA.dll') -PathType Leaf) -or
     -not (Test-Path -LiteralPath $Helper -PathType Leaf)) {
   throw 'An independent publish directory with the app and hardware helper is required.'
 }

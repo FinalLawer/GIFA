@@ -60,14 +60,14 @@ internal sealed partial class DesktopSession : IDisposable
             shortcuts = new ShortcutService((action, phase) => _ = RunActionAsync(action, phase),
                 () => launcher?.SuppressesHotkeys == true || player?.IsEditingChrome == true || bearings?.IsPlacingMarker == true || LoginBrowser != null);
             ShortcutConflicts = shortcuts.SetBindings(Settings.Shortcuts).Conflicts;
-            tray = new Forms.NotifyIcon { Text = "原神跟跑助手 · C#", Visible = false };
+            tray = new Forms.NotifyIcon { Text = "原神跟跑助手", Visible = false };
             using var icon = new System.Drawing.Icon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico"));
             tray.Icon = (System.Drawing.Icon)icon.Clone();
             tray.ContextMenuStrip = new Forms.ContextMenuStrip();
             tray.ContextMenuStrip.Items.Add("打开启动器", null, (_, _) => ShowLauncher());
             tray.ContextMenuStrip.Items.Add("显示 / 隐藏浮窗", null, (_, _) => _ = RunActionAsync(PlayerAction.ToggleVisible));
             tray.ContextMenuStrip.Items.Add("停止跟跑", null, (_, _) => StopPlayer());
-            tray.ContextMenuStrip.Items.Add("退出 GIFA C#", null, (_, _) => Exit());
+            tray.ContextMenuStrip.Items.Add("退出 GIFA", null, (_, _) => Exit());
             tray.DoubleClick += (_, _) => ShowLauncher();
             tray.Visible = true;
         }
