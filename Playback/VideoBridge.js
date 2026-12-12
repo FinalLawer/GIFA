@@ -143,7 +143,7 @@
             !video.videoWidth || !video.videoHeight || request?.url !== location.href ||
             request.width !== video.videoWidth || request.height !== video.videoHeight) return null;
         const { areas, generation } = request;
-        if (!Number.isSafeInteger(generation) || !Array.isArray(areas) || areas.length < 1 || areas.length > 2) return null;
+        if (!Number.isSafeInteger(generation) || !Array.isArray(areas) || areas.length < 1 || areas.length > 3) return null;
         const edge = areas[0]?.edge;
         if (!Number.isInteger(edge) || edge < 8 || edge > 160 || areas.some(area => area?.edge !== edge ||
             ![area.x, area.y, area.width, area.height].every(Number.isFinite) || area.x < 0 || area.y < 0 ||
@@ -157,7 +157,7 @@
             lastBearingFrame.generation === generation && lastBearingFrame.counted === (presented > 0) && lastBearingFrame.frame === frame) return null;
         lastBearingFrame = { video, media, url: request.url, generation, counted: presented > 0, frame };
 
-        // Keep the two crops independently resampled, but read/encode one atlas from a single script task.
+        // Keep the crops independently resampled, but read/encode one atlas from a single script task.
         const height = edge * areas.length;
         try {
             bearingSurface ??= document.createElement('canvas');
