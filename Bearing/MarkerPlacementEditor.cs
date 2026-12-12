@@ -93,6 +93,8 @@ internal sealed class MarkerPlacementEditor : Window
 
     private void Lock()
     {
+        var center = MarkerDesktop.Locate(Placement);
+        Placement = Placement with { X = (int)center.X, Y = (int)center.Y };
         Locked = true;
         Close();
     }

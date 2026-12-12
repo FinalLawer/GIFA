@@ -19,6 +19,10 @@ internal sealed class BearingLayer : IDisposable
     private readonly DispatcherTimer expiry = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(180) };
     private readonly ArrowRecognizer arrowRecognizer = new();
     private readonly ConeRecognizer coneRecognizer = new();
+    private readonly MapMatcher matcher = new();
+    private MapOffset? position;
+    private long matchedAt;
+    private bool positionEnabled;
     private readonly ArrowTracker arrowTracker = new();
     private readonly ViewTracker viewTracker = new();
     private readonly BearingPreferences preferences;
@@ -49,6 +53,23 @@ internal sealed class BearingLayer : IDisposable
     internal IReadOnlyList<(string Id, string Name)> LayoutOptions => preferences.Presets.Select(preset => (preset.Id, preset.Name)).ToArray();
     internal string ActiveLayoutId => preferences.Active.Id;
     internal event Action? LayoutChanged;
+    private string? lastMatch;
+
+    internal string PositionStatus
+    {
+        get
+        {
+            if (!settings.EnableMapPosition) return "黄点已关闭，箭头和绿弧可单独使用。";
+            if (IsPlacingMarker || preferences.Placement.X is null) return "请先摆放圆环，锁定游戏小地图。";
+            if (!eligible || player is null || sample is null) return "等待可见的视频画面。";
+            if (markerFailed) return "无法显示标记窗口，请重新开启定位。";
+            if (!Playing(player, sample)) return "未播放，黄点已隐藏。" + (lastMatch is null ? "" : " 上次取样：" + lastMatch);
+            if (readNotice is not null) return readNotice;
+            if (matchedAt == 0 || lastMatch is null) return "等待视频和游戏小地图取样。";
+            if (Environment.TickCount64 - matchedAt > 700) return "等待新的视频帧。";
+            return lastMatch;
+        }
+    }
 
     internal void Update(BrowserPlayer? player, VideoSample? sample)
     {
@@ -66,14 +87,16 @@ internal sealed class BearingLayer : IDisposable
         var changedArrow = settings.EnableBearing != arrowEnabled;
         var changedView = settings.EnableViewBearing != viewEnabled;
         (arrowEnabled, viewEnabled) = (settings.EnableBearing, settings.EnableViewBearing);
-        if (changedArrow || changedView || changedMedia || changedPlayback)
+        var changedPosition = settings.EnableMapPosition != positionEnabled;
+        positionEnabled = settings.EnableMapPosition;
+        if (changedArrow || changedView || changedPosition || changedMedia || changedPlayback)
         {
-            InvalidateScan();
+            InvalidateScan(keepLastMatch: changedPlayback && !changedMedia && !changedPosition && sample is { Playing: false });
             if (changedArrow || changedMedia) { arrowTracker.Reset(); arrow = null; arrowMissAt = 0; }
             if (changedView || changedMedia) { viewTracker.Reset(); view = null; viewMissAt = 0; }
-            if (changedArrow || changedView) markerFailed = false;
+            if (changedArrow || changedView || changedPosition) markerFailed = false;
         }
-        if (arrowMissAt == 0 && viewMissAt == 0) expiry.Stop();
+        if (arrowMissAt == 0 && viewMissAt == 0 && position is null) expiry.Stop();
         ShowMarker();
         ConsiderScan();
     }
@@ -103,6 +126,13 @@ internal sealed class BearingLayer : IDisposable
     internal async Task<RgbaSquare?> RecognitionCropAsync()
     {
         var stamp = generation;
+        if (settings.EnableMapPosition && !settings.EnableBearing && !settings.EnableViewBearing)
+        {
+            if (player is not { Visible: true } source || sample is not { Seeking: false } media ||
+                preferences.PositionArea(media.Width, media.Height) is not { } area) return null;
+            var map = await ReadAsync(source, area);
+            return generation == stamp ? map : null;
+        }
         var useViewCrop = !settings.EnableBearing && settings.EnableViewBearing;
         var (frame, _, _, _) = await CaptureCalibrationFrameAsync(preferences.Active.Roi, useViewCrop);
         return generation == stamp ? frame : null;
@@ -115,14 +145,14 @@ internal sealed class BearingLayer : IDisposable
     {
         if (disposed || player is not { Visible: true } source || sample is not { Width: > 0, Height: > 0, Seeking: false } current)
             return default;
-        if (!settings.EnableBearing && !settings.EnableViewBearing) return (null, current.Width, current.Height, FrameArea.Entire);
+        if (!settings.EnableBearing && !settings.EnableViewBearing && !settings.EnableMapPosition) return (null, current.Width, current.Height, FrameArea.Entire);
         var requested = zoom is { } roi ? FrameArea.Around(roi, current.Width, current.Height, view) : FrameArea.Entire;
         if (requested is not { } area) return default;
         var context = source.Video;
         var pixels = await ReadAsync(source, area);
         if (disposed || !ReferenceEquals(source, player) || !source.Visible || source.Video != context ||
             sample is not { Seeking: false } latest || latest.Width != current.Width || latest.Height != current.Height ||
-            !settings.EnableBearing && !settings.EnableViewBearing) return default;
+            !settings.EnableBearing && !settings.EnableViewBearing && !settings.EnableMapPosition) return default;
         return (pixels, current.Width, current.Height, area);
     }
 
@@ -131,8 +161,10 @@ internal sealed class BearingLayer : IDisposable
         if (disposed || IsPlacingMarker) return;
         var placement = preferences.Placement with { Radius = radius };
         if (!placement.Valid) return;
+        if (positionEnabled) InvalidateScan();
         preferences.Placement = placement;
         ShowMarker();
+        if (positionEnabled) ConsiderScan();
         if (persist) Persist("已保存标记大小。");
     }
 
@@ -167,7 +199,7 @@ internal sealed class BearingLayer : IDisposable
         };
         try
         {
-            scheduler.Stop();
+            InvalidateScan();
             ShowMarker();
             launcher.WindowState = WindowState.Minimized;
             editor.ShowPlacement();
@@ -179,9 +211,11 @@ internal sealed class BearingLayer : IDisposable
         }
     }
 
-    private void InvalidateScan()
+    private void InvalidateScan(bool keepLastMatch = false)
     {
+        if (!keepLastMatch) lastMatch = null;
         generation++;
+        position = null;
         retryAfter = 0;
         readNotice = null;
         scheduler.Stop();
@@ -232,29 +266,49 @@ internal sealed class BearingLayer : IDisposable
         var roi = preferences.Active.Roi;
         var narrow = arrowEnabled ? FrameArea.Around(roi, media.Width, media.Height, view: false) : null;
         var wide = viewEnabled ? FrameArea.Around(roi, media.Width, media.Height, view: true) : null;
-        if ((narrow ?? wide) is not { } first)
+        var placement = preferences.Placement;
+        var map = positionEnabled ? preferences.PositionArea(media.Width, media.Height) : null;
+        if (positionEnabled && (placement.X is not int x || placement.Y is not int y ||
+            MarkerDesktop.Locate(placement) != new Point(x, y)))
         {
-            ReportReadNotice("小地图圆心太靠近视频边缘，无法取样。");
+            ReportReadNotice("请先摆放方位标记并锁定游戏小地图。");
+            map = null;
+        }
+        else if (positionEnabled && map is null) ReportReadNotice("请调整视频小地图范围，确保圆心和半径在画面内。");
+        if ((narrow ?? wide ?? map) is null)
+        {
+            if (!positionEnabled) ReportReadNotice("小地图圆心太靠近视频边缘，无法取样。");
             return;
         }
         // A new batch is scheduled only after both the bridge and recognition finish. No queued frames.
         (scanning, nextScan) = (true, now + ScanInterval);
-        _ = ScanAsync(source, media, generation, first, narrow, wide);
+        _ = ScanAsync(source, media, generation, narrow, wide, map, placement);
     }
 
-    private async Task ScanAsync(BrowserPlayer source, VideoSample media, long stamp, FrameArea first, FrameArea? narrow, FrameArea? wide)
+    private async Task ScanAsync(BrowserPlayer source, VideoSample media, long stamp, FrameArea? narrow, FrameArea? wide, FrameArea? map, MarkerPlacement placement)
     {
         try
         {
-            var separate = wide is { } coneArea && first != coneArea;
-            var areas = separate ? new[] { first.Request, wide!.Value.Request } : new[] { first.Request };
+            var crops = new[] { narrow, wide, map }.OfType<FrameArea>().Distinct().ToArray();
+            var areas = crops.Select(crop => crop.Request).ToArray();
             var result = await ReadBridgeAsync(source, "frameBatch", new { generation = stamp, media.Url, media.Width, media.Height, areas });
             // A repeated/paused/unready frame is not a failed recognition and must not drive either tracker.
             if (result == "null" || !Current(source, stamp)) return;
-            var (readable, facing, cone) = await Task.Run(() => AnalyzeBatch(result, separate, narrow, wide));
+            var (readable, facing, cone, offset, captured) = await Task.Run(() => AnalyzeBatch(result, crops, narrow, wide, map, placement));
             if (!Current(source, stamp)) return;
             retryAfter = readable ? 0 : Environment.TickCount64 + UnreadableRetryInterval;
-            ReportReadNotice(readable ? null : "视频像素暂不可读，方位标记已暂停。");
+            if (!readable || !positionEnabled || map is not null)
+                ReportReadNotice(readable ? null : "视频像素暂不可读，方位标记已暂停。");
+            if (map is not null)
+            {
+                lastMatch = !readable ? "无法读取视频。" :
+                    !captured ? "游戏区域截图失败，请检查圆环是否跨屏。" :
+                    matcher.Ambiguous ? "多个位置相似，暂不标点。" :
+                    offset is null ? "未匹配到地形，请检查遮挡、圆心和范围。" :
+                    $"已匹配，比例 {matcher.Scale:P0}，得分 {matcher.Confidence:F2}。";
+            }
+            position = offset;
+            matchedAt = Environment.TickCount64;
             ApplyReadings(facing, cone);
         }
         finally
@@ -264,14 +318,17 @@ internal sealed class BearingLayer : IDisposable
         }
     }
 
-    private (bool Readable, BearingReading? Arrow, ConeDetection Cone) AnalyzeBatch(string result, bool separate, FrameArea? narrow, FrameArea? wide)
+    private (bool Readable, BearingReading? Arrow, ConeDetection Cone, MapOffset? Position, bool Captured) AnalyzeBatch(
+        string result, FrameArea[] crops, FrameArea? narrow, FrameArea? wide, FrameArea? map, MarkerPlacement placement)
     {
-        if (BearingFrame.DecodePixels(result, separate ? 2 : 1) is not { } pixels) return default;
-        var edge = BearingFrame.Edge;
-        var arrowResult = narrow is { } small ? arrowRecognizer.Recognize(new RgbaSquare(pixels, edge), small.SourceEdge) : default;
-        var coneResult = wide is { } large ? coneRecognizer.Recognize(
-            new RgbaSquare(pixels, edge, edge * 4, separate ? BearingFrame.Bytes : 0), large.SourceEdge) : default;
-        return (true, arrowResult.Reading, coneResult);
+        if (BearingFrame.DecodePixels(result, crops.Length) is not { } pixels) return default;
+        RgbaSquare Frame(FrameArea area) => new(pixels, BearingFrame.Edge, BearingFrame.Edge * 4,
+            Array.IndexOf(crops, area) * BearingFrame.Bytes);
+        var game = map.HasValue ? GameMapCapture.Read(placement) : null;
+        var arrowResult = narrow is { } small ? arrowRecognizer.Recognize(Frame(small), small.SourceEdge) : default;
+        var coneResult = wide is { } large ? coneRecognizer.Recognize(Frame(large), large.SourceEdge) : default;
+        var offset = map is { } videoMap && game is { } target ? matcher.Match(Frame(videoMap), target) : null;
+        return (true, arrowResult.Reading, coneResult, offset, game.HasValue);
     }
 
     private void ReportReadNotice(string? message)
@@ -285,7 +342,8 @@ internal sealed class BearingLayer : IDisposable
         live.Url == media.Url && live.Width == media.Width && live.Height == media.Height;
 
     private bool CanScan(BrowserPlayer source, VideoSample media) => !disposed && eligible && !IsPlacingMarker &&
-        (arrowEnabled || viewEnabled) && arrowEnabled == settings.EnableBearing && viewEnabled == settings.EnableViewBearing &&
+        (arrowEnabled || viewEnabled || positionEnabled) && positionEnabled == settings.EnableMapPosition &&
+        arrowEnabled == settings.EnableBearing && viewEnabled == settings.EnableViewBearing &&
         source.Visible && source.Video == video && Playing(source, media);
 
     private bool Current(BrowserPlayer source, long stamp) => generation == stamp && ReferenceEquals(source, player) &&
@@ -314,7 +372,7 @@ internal sealed class BearingLayer : IDisposable
             view = viewTracker.Observe(cone.Reading, now, mapPresent);
             viewMissAt = cone.Reading is null && view is not null ? viewMissAt == 0 ? now : viewMissAt : 0;
         }
-        if (arrowMissAt != 0 || viewMissAt != 0) expiry.Start();
+        if (arrowMissAt != 0 || viewMissAt != 0 || position is not null) expiry.Start();
         else expiry.Stop();
         ShowMarker();
     }
@@ -323,6 +381,11 @@ internal sealed class BearingLayer : IDisposable
     {
         var now = Environment.TickCount64;
         var changed = false;
+        if (position is not null && now - matchedAt >= 500)
+        {
+            position = null;
+            changed = true;
+        }
         if (arrowMissAt != 0 && now - arrowMissAt >= 1000)
         {
             (arrowMissAt, arrow, changed) = (0, null, true);
@@ -333,7 +396,7 @@ internal sealed class BearingLayer : IDisposable
             (viewMissAt, view, changed) = (0, null, true);
             viewTracker.Reset();
         }
-        if (arrowMissAt == 0 && viewMissAt == 0) expiry.Stop();
+        if (arrowMissAt == 0 && viewMissAt == 0 && position is null) expiry.Stop();
         if (changed) ShowMarker();
     }
 
@@ -341,7 +404,7 @@ internal sealed class BearingLayer : IDisposable
     {
         if (disposed) return;
         if (IsPlacingMarker || !eligible || player is not { Visible: true } source || sample is not { } media || source.Video != video ||
-            !(arrowEnabled && arrow is not null || viewEnabled && view is not null))
+            !(arrowEnabled && arrow is not null || viewEnabled && view is not null || position is not null))
         {
             if (marker is null) return;
             if (marker.IsVisible) marker.HideMarker();
@@ -353,7 +416,7 @@ internal sealed class BearingLayer : IDisposable
         try
         {
             marker ??= new BearingMarker();
-            marker.Draw(preferences.Placement, arrowEnabled ? arrow : null, viewEnabled ? view : null, animate: Playing(source, media));
+            marker.Draw(preferences.Placement, arrowEnabled ? arrow : null, viewEnabled ? view : null, animate: Playing(source, media), position: position);
         }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException)
         {
