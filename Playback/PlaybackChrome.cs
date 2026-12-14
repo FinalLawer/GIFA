@@ -466,9 +466,19 @@ internal sealed class PlaybackChrome : IDisposable
             }
             return;
         }
-        if (Keyboard.Modifiers != ModifierKeys.None || parts.IsKeyboardFocusWithin || layouts.IsKeyboardFocusWithin || seek.IsKeyboardFocusWithin) return;
-        if (args.Key == Key.Space && Keyboard.FocusedElement is not Button) { PlayRequested?.Invoke(); args.Handled = true; }
-        else if (args.Key is Key.Left or Key.Right) { JumpRequested?.Invoke(args.Key == Key.Left ? -5 : 5); args.Handled = true; }
+        if (Keyboard.Modifiers != ModifierKeys.None || layouts.IsKeyboardFocusWithin || seek.IsKeyboardFocusWithin) return;
+        // A closed part picker can retain focus after selection. Its default Left/Right
+        // changes the selected part, but these keys seek while the list is closed.
+        if (args.Key is Key.Left or Key.Right)
+        {
+            args.Handled = true;
+            JumpRequested?.Invoke(args.Key == Key.Left ? -5 : 5);
+        }
+        else if (args.Key == Key.Space && !parts.IsKeyboardFocusWithin && Keyboard.FocusedElement is not Button)
+        {
+            args.Handled = true;
+            PlayRequested?.Invoke();
+        }
     }
 
     private IntPtr WindowMessage(FrameworkElement root, int message, IntPtr wParam, IntPtr lParam, ref bool handled)

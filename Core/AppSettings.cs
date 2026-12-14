@@ -41,6 +41,13 @@ public sealed class AppSettings
     public double DanmakuOpacity { get; set; } = .8;
     public double DanmakuScale { get; set; } = 1;
     public double DanmakuSpeed { get; set; } = 1;
+    internal const double MinimumDanmakuCoverage = .10;
+    internal const double MaximumDanmakuCoverage = 1;
+    internal const double DefaultDanmakuCoverage = .62;
+    public double DanmakuCoverage { get; set; } = DefaultDanmakuCoverage;
+
+    internal static double NormalizeDanmakuCoverage(double value) => double.IsFinite(value)
+        ? Math.Clamp(value, MinimumDanmakuCoverage, MaximumDanmakuCoverage) : DefaultDanmakuCoverage;
     public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.Ordinal);
     public WindowBounds? PlayerBounds { get; set; }
 

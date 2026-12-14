@@ -34,6 +34,7 @@ internal sealed class ProjectionLayer : IDisposable
     private string subtitle = string.Empty;
     private string paintedSubtitle = string.Empty;
     private ProjectionArea? monitor;
+    private ProjectionArea? danmakuStrip;
     private DanmakuCompositionWindow? compositionWindow;
     private ProjectionWindow? danmakuWindow;
     private ProjectionWindow? subtitleWindow;
@@ -65,6 +66,9 @@ internal sealed class ProjectionLayer : IDisposable
         var danmakuRow = UI.SettingsRows.SwitchRow("全屏弹幕投影",
             UI.SettingsRows.Text("在浮窗所在屏幕显示 B 站弹幕，跟随播放进度。", muted: true, size: 12), out var danmaku);
         danmaku.IsChecked = settings.EnableDanmaku;
+        var coverage = SliderRow("弹幕覆盖高度", AppSettings.MinimumDanmakuCoverage, AppSettings.MaximumDanmakuCoverage,
+            AppSettings.NormalizeDanmakuCoverage(settings.DanmakuCoverage), .01, value => settings.DanmakuCoverage = value,
+            "从屏幕顶部计算；覆盖越高，可用行数越多。");
         var opacity = SliderRow("弹幕不透明度", .1, 1, Clamp(settings.DanmakuOpacity, .1, 1, .8), .05,
             value => settings.DanmakuOpacity = value);
         var scale = SliderRow("弹幕字号", .5, 2, Clamp(settings.DanmakuScale, .5, 2, 1), .1,
@@ -77,12 +81,13 @@ internal sealed class ProjectionLayer : IDisposable
             UI.SettingsRows.Text("将可用的 B 站视频字幕显示在屏幕底部。", muted: true, size: 12), out var captions);
         captions.IsChecked = settings.EnableSubtitle;
         captions.ToolTip = "请先在网页播放器中开启可用字幕。";
-        opacity.IsEnabled = scale.IsEnabled = speed.IsEnabled = settings.EnableDanmaku;
+        coverage.IsEnabled = opacity.IsEnabled = scale.IsEnabled = speed.IsEnabled = settings.EnableDanmaku;
         danmaku.Checked += (_, _) => SetDanmaku(true);
         danmaku.Unchecked += (_, _) => SetDanmaku(false);
         captions.Checked += (_, _) => SetSubtitle(true);
         captions.Unchecked += (_, _) => SetSubtitle(false);
         panel.Children.Add(danmakuRow);
+        panel.Children.Add(coverage);
         panel.Children.Add(opacity);
         panel.Children.Add(scale);
         panel.Children.Add(speed);
@@ -92,7 +97,7 @@ internal sealed class ProjectionLayer : IDisposable
         void SetDanmaku(bool enabled)
         {
             settings.EnableDanmaku = enabled;
-            opacity.IsEnabled = scale.IsEnabled = speed.IsEnabled = enabled;
+            coverage.IsEnabled = opacity.IsEnabled = scale.IsEnabled = speed.IsEnabled = enabled;
             PreferencesChanged();
         }
 
@@ -103,7 +108,7 @@ internal sealed class ProjectionLayer : IDisposable
         }
     }
 
-    private FrameworkElement SliderRow(string title, double min, double max, double value, double step, Action<double> assign)
+    private FrameworkElement SliderRow(string title, double min, double max, double value, double step, Action<double> assign, string? subtitle = null)
     {
         var row = new DockPanel { Width = 340 };
         var currentValue = new TextBlock { Text = $"{value:P0}", Width = 46, TextAlignment = TextAlignment.Right,
@@ -124,7 +129,7 @@ internal sealed class ProjectionLayer : IDisposable
             currentValue.Text = $"{args.NewValue:P0}";
             PreferencesChanged();
         };
-        var line = UI.SettingsRows.Row(title, row);
+        var line = UI.SettingsRows.Row(title, row, subtitle);
         slider.SetBinding(UIElement.IsEnabledProperty, new System.Windows.Data.Binding(nameof(UIElement.IsEnabled)) { Source = row });
         return line;
     }
@@ -231,7 +236,8 @@ internal sealed class ProjectionLayer : IDisposable
         {
             projectingDanmaku = true;
             BeginRequest();
-            var strip = projection.TopStrip();
+            var strip = projection.TopStrip(settings.DanmakuCoverage);
+            danmakuStrip = strip;
             track.SetLayout(projection, strip, Clamp(settings.DanmakuScale, .5, 2, 1));
             RenderDanmaku(now, strip);
         }
@@ -336,7 +342,7 @@ internal sealed class ProjectionLayer : IDisposable
             Refresh();
             return;
         }
-        if (monitor is { } area) RenderDanmaku(Stopwatch.GetTimestamp(), area.TopStrip());
+        if (danmakuStrip is { } strip) RenderDanmaku(Stopwatch.GetTimestamp(), strip);
     }
 
     private void RenderDanmaku(long now, ProjectionArea strip)
@@ -394,7 +400,7 @@ internal sealed class ProjectionLayer : IDisposable
                 if (active)
                 {
                     compositionWindow ??= new DanmakuCompositionWindow(strip);
-                    compositionWindow.Render(track, frame, now, clock.Revision, opacity);
+                    compositionWindow.Render(strip, track, frame, now, clock.Revision, opacity);
                 }
                 else compositionWindow?.Hide();
                 return;
@@ -410,6 +416,7 @@ internal sealed class ProjectionLayer : IDisposable
         if (active)
         {
             danmakuWindow ??= new ProjectionWindow(strip, "GIFA 弹幕投影");
+            danmakuWindow.SetArea(strip);
             danmakuWindow.RenderDanmaku(track, frame.Time, opacity);
         }
         else danmakuWindow?.Hide();
@@ -460,6 +467,7 @@ internal sealed class ProjectionLayer : IDisposable
 
     private void StopDanmakuWindow()
     {
+        danmakuStrip = null;
         timer.Stop();
         SetFallbackRendering(false);
         compositionWindow?.Dispose();

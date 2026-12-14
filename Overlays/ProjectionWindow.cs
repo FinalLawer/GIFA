@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using Gifa.Core;
 
 namespace Gifa.Overlays;
 
@@ -11,9 +12,9 @@ internal readonly record struct ProjectionArea(int Left, int Top, int Width, int
     internal double LogicalWidth => Width / PixelsPerDip;
     internal double LogicalHeight => Height / PixelsPerDip;
 
-    internal ProjectionArea TopStrip() => this with
+    internal ProjectionArea TopStrip(double coverage) => this with
     {
-        Height = Math.Min(Height, (int)Math.Ceiling(Math.Max(100 * PixelsPerDip, .62 * Height)))
+        Height = Math.Max(1, (int)Math.Round(Height * AppSettings.NormalizeDanmakuCoverage(coverage), MidpointRounding.AwayFromZero))
     };
 
     internal ProjectionArea BottomStrip()
@@ -33,6 +34,7 @@ internal sealed class ProjectionWindow : IDisposable
     internal const int OverlayStyles = Topmost | Transparent | ToolWindow | NoActivate;
     private const uint ShowWithoutActivation = 0x0001 | 0x0002 | 0x0010 | 0x0040;
     private readonly HwndSource source;
+    private ProjectionArea area;
     private DrawingVisual? scrolling;
     private int sceneVersion = -1;
     private double scrollOrigin;
@@ -42,6 +44,7 @@ internal sealed class ProjectionWindow : IDisposable
 
     internal ProjectionWindow(ProjectionArea area, string title)
     {
+        this.area = area;
         var parameters = new HwndSourceParameters(title, area.Width, area.Height)
         {
             PositionX = area.Left,
@@ -62,6 +65,13 @@ internal sealed class ProjectionWindow : IDisposable
             source.Dispose();
             throw;
         }
+    }
+
+    internal void SetArea(ProjectionArea next)
+    {
+        if (area == next) return;
+        SetBounds(source.Handle, next);
+        area = next;
     }
 
     // The fallback updates one retained group transform per WPF frame, not the sprite drawing commands.
@@ -100,6 +110,13 @@ internal sealed class ProjectionWindow : IDisposable
         (scrolling ?? Visual).RenderOpen().Close();
         sceneVersion = -1;
         shown = false;
+    }
+
+    internal static void SetBounds(IntPtr handle, ProjectionArea area)
+    {
+        const uint noZOrder = 0x0004, noActivate = 0x0010;
+        if (!SetWindowPos(handle, IntPtr.Zero, area.Left, area.Top, area.Width, area.Height, noZOrder | noActivate))
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
     }
 
     internal static void ShowInactive(IntPtr handle)

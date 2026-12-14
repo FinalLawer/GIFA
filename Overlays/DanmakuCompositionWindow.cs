@@ -28,6 +28,7 @@ internal sealed partial class DanmakuCompositionWindow : IDisposable
     private readonly Dictionary<DanmakuSprite, LinkedListNode<SurfaceEntry>> surfaces = new(ReferenceEqualityComparer.Instance);
     private readonly LinkedList<SurfaceEntry> recency = new();
     private readonly double dpi;
+    private ProjectionArea area;
     private int cachedPixels;
     private IntPtr handle;
     private ICompositionDesktopDevice device = null!;
@@ -46,6 +47,7 @@ internal sealed partial class DanmakuCompositionWindow : IDisposable
 
     internal DanmakuCompositionWindow(ProjectionArea area)
     {
+        this.area = area;
         dpi = area.PixelsPerDip;
         try
         {
@@ -73,8 +75,15 @@ internal sealed partial class DanmakuCompositionWindow : IDisposable
         }
     }
 
-    internal void Render(DanmakuTrack track, ProjectionClock.Frame frame, long now, int revision, double opacity)
+    internal void Render(ProjectionArea area, DanmakuTrack track, ProjectionClock.Frame frame, long now, int revision, double opacity)
     {
+        var dirty = this.area != area;
+        if (dirty)
+        {
+            Check(root.SetClip(new RectF(0, 0, area.Width, area.Height)));
+            ProjectionWindow.SetBounds(handle, area);
+            this.area = area;
+        }
         var reset = resetVersion != track.ResetVersion;
         var rebase = reset || lastSpeed != track.Speed || Math.Abs(frame.Time - origin) > RebaseSeconds;
         if (reset)
@@ -84,7 +93,6 @@ internal sealed partial class DanmakuCompositionWindow : IDisposable
         }
         // Keep single-precision composition coordinates local even late in a long video.
         if (rebase) origin = frame.Time;
-        var dirty = false;
         if (sceneVersion != track.SceneVersion || rebase)
         {
             SyncVisuals(track, rebase);

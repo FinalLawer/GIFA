@@ -64,7 +64,10 @@ internal static class DesktopProbe
         await session.PlayAsync(second);
         await WaitAsync(() => session.Player?.Video == second && session.Player.Current is { Playing: true, Position: > 0.5, Ready: >= 2, Frames: > 0 },
             () => "第二分 P 未成功播放：" + session.StatusText, 28);
-        var secondPart = session.Player!.Current!.Url;
+        var resumedPlayer = session.Player!;
+        await CheckJumpAsync(PlayerAction.SeekForward, 5);
+        await CheckJumpAsync(PlayerAction.SeekBack, -5);
+        var secondPart = resumedPlayer.Current!.Url;
         var sameWindow = session.Player;
         session.HideLauncher();
         await WaitAsync(() => !session.LauncherVisible && session.Player == sameWindow && sameWindow.Visible,
@@ -77,14 +80,36 @@ internal static class DesktopProbe
         {
             ok = true, video = first.Url, title, dimensions = new[] { first.Width, first.Height }, first.Frames,
             persisted = entry.Position, resumed, secondPart, launcherReopened = true,
-            desktopClickThrough = true, immersion, sharedLoginForm = true, reportType = "public video smoke"
+            relativeJumpsStayOnPart = true, desktopClickThrough = true, immersion, sharedLoginForm = true, reportType = "public video smoke"
         }, new JsonSerializerOptions { WriteIndented = true });
+
+        async Task CheckJumpAsync(PlayerAction action, double offset)
+        {
+            var start = resumedPlayer.Current?.Position ?? throw new InvalidOperationException("第二分 P 没有播放进度");
+            var target = Math.Max(0, start + offset);
+            var landed = false;
+            void Observe(Playback.VideoSample sample, BiliVideo address)
+            {
+                if (address == second && sample.Kind == "seeked" && Math.Abs(sample.Position - target) < 1.6)
+                    landed = true;
+            }
+            resumedPlayer.Sampled += Observe;
+            try
+            {
+                await session.RunActionAsync(action);
+                await WaitAsync(() => landed && resumedPlayer.Video == second,
+                    () => $"跳转 {offset:+0;-0} 秒未落在第二分 P（{start:0.00} → {target:0.00}）：{resumedPlayer.Current}；{session.StatusText}", 8);
+            }
+            finally { resumedPlayer.Sampled -= Observe; }
+        }
     }
 
     private static async Task VerifyDesktopInputAsync(Playback.BrowserPlayer player)
     {
         var executable = Environment.ProcessPath ?? throw new InvalidOperationException("找不到验收程序");
         var start = new ProcessStartInfo(executable) { UseShellExecute = false };
+        if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(typeof(DesktopProbe).Assembly.Location);
         start.ArgumentList.Add("--test-target");
         using var target = Process.Start(start) ?? throw new InvalidOperationException("未能创建命中测试目标");
         try

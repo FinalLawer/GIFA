@@ -91,16 +91,8 @@ internal sealed class BrowserPlayer : IDisposable
         chrome.LayoutRequested += id => RunChrome(() => LayoutRequested?.Invoke(id));
         chrome.RateRequested += () => RunChrome(() => RateRequested?.Invoke());
         chrome.PlayRequested += () => _ = RunChromeAsync(() => CommandAsync("toggle"));
-        chrome.SeekRequested += position =>
-        {
-            resume = 0;
-            _ = RunChromeAsync(() => CommandAsync("seek", position));
-        };
-        chrome.JumpRequested += seconds =>
-        {
-            resume = 0;
-            _ = RunChromeAsync(() => CommandAsync("jump", seconds));
-        };
+        chrome.SeekRequested += position => _ = RunChromeAsync(() => CommandAsync("seek", position));
+        chrome.JumpRequested += seconds => _ = RunChromeAsync(() => CommandAsync("jump", seconds));
         chrome.SeekUnavailable += () => Notice?.Invoke("视频还没准备好。");
         chrome.MuteRequested += () => _ = RunChromeAsync(ToggleMutedAsync);
         chrome.RetryRequested += () => _ = RunChromeAsync(RetryAsync);
@@ -271,6 +263,7 @@ internal sealed class BrowserPlayer : IDisposable
         var canOpen = video is not null && BiliAddress.NormalizeId(video.Id) is not null && BrowserAddress(video) is not null;
         chrome.ShowFailure(error, "可重试，或在默认浏览器中查看 B 站提示。", canOpen);
         UpdateBrowserVisibility();
+        PresentationChanged?.Invoke();
         Notice?.Invoke(error);
     }
 
@@ -339,6 +332,11 @@ internal sealed class BrowserPlayer : IDisposable
             }
             if (sample.Ready < 2)
             {
+                if (Current is not null && (sample.Seeking || sample.Kind is "loadstart" or "emptied" or "media" or "navigation"))
+                {
+                    Current = null;
+                    PresentationChanged?.Invoke();
+                }
                 var now = Environment.TickCount64;
                 if (loadPending && autoplay && !sample.Playing && (preparationAttemptAt == 0 || now - preparationAttemptAt >= 800))
                 {
@@ -367,7 +365,9 @@ internal sealed class BrowserPlayer : IDisposable
                 var next = (double)sample.Width / sample.Height;
                 if (Math.Abs(aspect - next) > .002) { aspect = next; if (window.Immersive) window.FitImmersion(aspect); }
             }
+            var startedSeeking = sample.Seeking && Current?.Seeking != true;
             Current = sample;
+            if (startedSeeking) PresentationChanged?.Invoke();
             if (!configured)
             {
                 configured = true;
@@ -387,7 +387,8 @@ internal sealed class BrowserPlayer : IDisposable
                     }
                 }
                 finally { if (navigation == navigationId) applyingInitialPreferences = false; }
-                if (!disposed && navigation == navigationId && !expectNavigation && resume > .5)
+                // The first subtitle update can arrive while setup messages are still suppressed.
+                if (!disposed && navigation == navigationId && !expectNavigation && (resume > .5 || settings.EnableSubtitle && window.Visible))
                     await CommandAsync("sample");
                 return;
             }
@@ -409,7 +410,7 @@ internal sealed class BrowserPlayer : IDisposable
                     {
                         resumeAttempts++;
                         resumeAttemptAt = now;
-                        await CommandAsync("seek", target);
+                        await CommandAsync("restorePosition", target);
                         return;
                     }
                 }
@@ -444,6 +445,15 @@ internal sealed class BrowserPlayer : IDisposable
     public async Task<string> CommandAsync(string action, object? value = null)
     {
         if (disposed || Core is not { } core || !WebSession.Allowed(core.Source, false)) return "null";
+        if (action is "seek" or "jump")
+        {
+            if (expectNavigation || loadPending || loadFailed || Current is not { Ready: >= 2, Duration: > 0 })
+            {
+                Notice?.Invoke("视频还没准备好。");
+                return "null";
+            }
+            resume = 0;
+        }
         try { return await core.ExecuteScriptAsync($"window.__gifaPlayback?.({JsonSerializer.Serialize(action)}, {JsonSerializer.Serialize(value, Json)})"); }
         catch when (disposed || expectNavigation) { return "null"; }
     }

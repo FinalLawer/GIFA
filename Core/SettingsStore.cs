@@ -113,6 +113,7 @@ public sealed class SettingsStore
         DanmakuOpacity = Number(root, nameof(AppSettings.DanmakuOpacity), .8),
         DanmakuScale = Number(root, nameof(AppSettings.DanmakuScale), 1),
         DanmakuSpeed = Number(root, nameof(AppSettings.DanmakuSpeed), 1),
+        DanmakuCoverage = Number(root, nameof(AppSettings.DanmakuCoverage), AppSettings.DefaultDanmakuCoverage),
         Shortcuts = ReadShortcuts(Property(root, nameof(AppSettings.Shortcuts))),
         PlayerBounds = ReadBounds(Property(root, nameof(AppSettings.PlayerBounds)))
     };
@@ -195,6 +196,7 @@ public sealed class SettingsStore
         settings.DanmakuOpacity = Clamp(settings.DanmakuOpacity, .1, 1, .8);
         settings.DanmakuScale = Clamp(settings.DanmakuScale, .5, 2, 1);
         settings.DanmakuSpeed = Clamp(settings.DanmakuSpeed, AppSettings.MinimumDanmakuSpeed, AppSettings.MaximumDanmakuSpeed, 1);
+        settings.DanmakuCoverage = AppSettings.NormalizeDanmakuCoverage(settings.DanmakuCoverage);
         settings.PlayerBounds = SanitizeBounds(settings.PlayerBounds);
 
         var shortcuts = new Dictionary<string, string>(StringComparer.Ordinal);

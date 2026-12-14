@@ -165,6 +165,7 @@ internal sealed class DanmakuTrack
     private DanmakuItem[] items = [];
     private double[] lanes = [];
     private double width;
+    private double height;
     private double laneStep;
     private double dpi;
     private double speed;
@@ -198,9 +199,22 @@ internal sealed class DanmakuTrack
     {
         var size = Math.Round(Math.Clamp(monitor.LogicalHeight * .024, 16, 30) * scale);
         var step = size * 1.35 + 5;
-        var count = Math.Clamp((int)((strip.LogicalHeight - 8) / step), 1, 18);
-        if (lanes.Length == count && width == strip.LogicalWidth && laneStep == step && dpi == strip.PixelsPerDip) return;
+        var nextHeight = strip.LogicalHeight;
+        var count = Math.Clamp((int)((nextHeight - 8) / step), 0, MaxActive);
+        if (width == strip.LogicalWidth && laneStep == step && dpi == strip.PixelsPerDip)
+        {
+            if (height == nextHeight) return;
+            height = nextHeight;
+            var previousCount = lanes.Length;
+            Array.Resize(ref lanes, count);
+            if (count > previousCount) Array.Fill(lanes, double.NegativeInfinity, previousCount, count - previousCount);
+            // Changing only coverage keeps comments in unaffected lanes scrolling in place.
+            if (active.RemoveAll(comment => comment.Lane >= count || comment.Top + comment.Sprite.Height > height) > 0)
+                SceneVersion++;
+            return;
+        }
         width = strip.LogicalWidth;
+        height = nextHeight;
         laneStep = step;
         dpi = strip.PixelsPerDip;
         speed = Math.Max(110, width / 6.5) * speedFactor;
@@ -292,9 +306,10 @@ internal sealed class DanmakuTrack
             var id = cursor++;
             if (sprite is null) continue;
             var until = item.Time + (width + sprite.Width) / speed;
-            if (until <= time) continue;
+            var top = 6 + lane * laneStep;
+            if (until <= time || top + sprite.Height > height) continue;
             lanes[lane] = item.Time + (sprite.Width + 24) / speed;
-            active.Add(new Active(id, item.Time, until, lane, 6 + lane * laneStep, sprite));
+            active.Add(new Active(id, item.Time, until, lane, top, sprite));
             changed = true;
         }
         if (changed) SceneVersion++;
