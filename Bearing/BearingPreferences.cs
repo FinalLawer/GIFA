@@ -1,3 +1,4 @@
+using Gifa.Core;
 using System.IO;
 using System.Text.Json;
 
@@ -86,6 +87,74 @@ internal sealed class BearingPreferences
     internal BearingPreset Active { get; private set; } = BuiltIns[0];
     internal string DefaultId { get; private set; } = BuiltIns[0].Id;
     internal MarkerPlacement Placement { get; set; } = MarkerPlacement.Default;
+    private readonly Dictionary<string, ScreenAnchor> anchors = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> videos = new(StringComparer.Ordinal);
+    // Older versions remembered every calibration, including untested automatic crops.
+    private readonly HashSet<string> manualVideos = new(StringComparer.Ordinal);
+    private DisplayTarget? screen;
+    private MarkerPlacement single = MarkerPlacement.Default;
+
+    internal bool HasPlacement => screen is null ? single.X!=null && single.Y!=null : anchors.ContainsKey(screen.Id);
+    internal bool Remembered(string? id) => id!=null && manualVideos.Contains(id) && videos.GetValueOrDefault(id)==Active.Id;
+
+    internal void SetScreen(DisplayTarget? next)
+    {
+        if (screen == next) return;
+        if (screen is null) single = Placement;
+        screen = next;
+        if (next is null) { Placement = single; return; }
+        var area = next.Bounds;
+        Placement = anchors.TryGetValue(next.Id, out var anchor) ? anchor.Resolve(area)
+            : single.X is int x && single.Y is int y && area.Contains(x, y) ? single
+            : new(area.Left + Math.Min(260, area.Width / 2), area.Top + Math.Min(260, area.Height / 2), single.Radius);
+    }
+
+    internal void CommitPlacement(MarkerPlacement point)
+    {
+        Placement = point;
+        if (screen is null) single = point;
+        else
+        {
+            if (!anchors.ContainsKey(screen.Id) && anchors.Count >= 12) anchors.Remove(anchors.Keys.First());
+            anchors[screen.Id] = ScreenAnchor.Capture(screen.Bounds, point);
+        }
+    }
+
+    internal static string? AuthorLayout(long ownerId, string? owner) => ownerId switch
+    {
+        484281260 => "pangolin",
+        431073645 => "builtin",
+        0 when owner?.Trim() == "提瓦特高级特工穿山甲" => "pangolin",
+        0 when owner?.Trim() == "你的影月月" => "builtin",
+        _ => null
+    };
+
+    internal static BearingRoi? BuiltInRoi(string? layout) => BuiltIns.FirstOrDefault(item => item.Id == layout)?.Roi;
+
+    internal bool SelectVideo(string id, long ownerId = 0, string? owner = null) =>
+        SelectGuide(id, AuthorLayout(ownerId, owner));
+
+    internal bool SelectGuide(string id, string? authorLayout)
+    {
+        if (videos.TryGetValue(id, out var preset) && (manualVideos.Contains(id) || authorLayout is null))
+            return Select(preset);
+        return Select(authorLayout ?? DefaultId);
+    }
+
+    internal void Remember(string id)
+    {
+        if (id.Length is < 1 or > 32) return;
+        if (!videos.ContainsKey(id) && videos.Count >= 100) Forget(videos.Keys.First());
+        videos[id] = Active.Id;
+        manualVideos.Add(id);
+    }
+
+    private void Forget(string id)
+    {
+        videos.Remove(id);
+        manualVideos.Remove(id);
+    }
+
     internal bool CanCreate => presets.Count < MaxPresets;
 
     internal BearingPreferences(string dataFolder, Action<string> status)
@@ -94,7 +163,7 @@ internal sealed class BearingPreferences
         try
         {
             using var stream = File.OpenRead(file);
-            if (stream.Length > 64 * 1024) throw new InvalidDataException();
+            if (stream.Length > 256 * 1024) throw new InvalidDataException();
             if (JsonSerializer.Deserialize<Stored>(stream, Json) is not { Version: 1 } stored) throw new InvalidDataException();
             foreach (var saved in stored.Layouts ?? [])
             {
@@ -105,7 +174,15 @@ internal sealed class BearingPreferences
             }
             Active = Find(stored.DefaultId) ?? BuiltIns[0];
             DefaultId = Active.Id;
-            if (stored.Placement.Valid) Placement = stored.Placement;
+            if (stored.Placement.Valid) single = Placement = stored.Placement;
+            if (stored.Anchors != null)
+                foreach (var (key, anchor) in stored.Anchors.Take(12))
+                    if (key.Length is > 0 and <= 512 && anchor is { Valid: true }) anchors[key] = anchor;
+            if (stored.Videos != null)
+                foreach (var (key, id) in stored.Videos.Take(100))
+                    if (key.Length is > 0 and <= 32 && Find(id) != null) videos[key] = id;
+            foreach (var key in stored.ManualVideos ?? [])
+                if (key != null && videos.ContainsKey(key)) manualVideos.Add(key);
         }
         catch (FileNotFoundException) { }
         catch (DirectoryNotFoundException) { }
@@ -120,7 +197,8 @@ internal sealed class BearingPreferences
         try
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                JsonSerializer.Serialize(stream, new Stored(1, DefaultId, presets.Where(item => !item.BuiltIn).ToArray(), Placement), Json);
+                JsonSerializer.Serialize(stream, new Stored(1, DefaultId, presets.Where(item => !item.BuiltIn).ToArray(),
+                    screen is null ? Placement : single, anchors, videos, manualVideos.ToArray()), Json);
             File.Move(temporary, file, overwrite: true);
         }
         finally
@@ -141,6 +219,7 @@ internal sealed class BearingPreferences
     internal bool RemoveActive()
     {
         if (Active.BuiltIn) return false;
+        foreach (var key in videos.Where(pair => pair.Value == Active.Id).Select(pair => pair.Key).ToArray()) Forget(key);
         presets.Remove(Active);
         if (DefaultId == Active.Id) DefaultId = BuiltIns[0].Id;
         Active = Find(DefaultId) ?? BuiltIns[0];
@@ -184,5 +263,6 @@ internal sealed class BearingPreferences
         return !presets.Any(item => item.Id != id && string.Equals(item.Name, candidate, StringComparison.OrdinalIgnoreCase));
     }
 
-    private sealed record Stored(int Version, string? DefaultId, BearingPreset?[]? Layouts, MarkerPlacement Placement);
+    private sealed record Stored(int Version, string? DefaultId, BearingPreset?[]? Layouts, MarkerPlacement Placement,
+        Dictionary<string, ScreenAnchor>? Anchors, Dictionary<string, string>? Videos, string[]? ManualVideos);
 }

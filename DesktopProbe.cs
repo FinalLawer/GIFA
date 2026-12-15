@@ -9,8 +9,153 @@ namespace Gifa;
 
 internal static class DesktopProbe
 {
+    internal static async Task RunDualAsync(DesktopSession session, string report)
+    {
+        session.Settings.EnableBearing = session.Settings.EnableViewBearing = true;
+        session.BearingTools!.OptionsChanged();
+        session.Settings.HideOnGameExit = true;
+        session.Settings.Volume = 0;
+        session.Settings.Muted = true;
+        session.Settings.ResumeOnLaunch = false;
+        var target = session.Layout.Video?.Bounds ?? new System.Drawing.Rectangle(36, 36, 800, 450);
+        await session.PlayAsync(new BiliVideo("BV1KZ4y1Z7tJ", 1));
+        var player = session.Player ?? throw new InvalidOperationException("没有播放器");
+        await WaitAsync(() => player.Current is { Position: > 1, Playing: true, Ready: >= 2, Frames: > 0 },
+            () => "公开测试视频未开始播放。" + session.StatusText, 34);
+        var original = player.Bounds;
+        await player.SetDualScreenAsync(target);
+        if (!player.DualScreen || player.Passthrough || !player.Visible)
+            throw new InvalidOperationException("全屏未就绪。" + session.StatusText);
+        // Two pending script completions must not prevent synchronous native recovery.
+        var oldLayout = player.SetDualScreenAsync(target);
+        var unplug = player.SetDualScreenAsync(null);
+        if (player.DualScreen || player.Bounds != original)
+            throw new InvalidOperationException("等待网页期间无法恢复窗口。");
+        var reconnect = player.SetDualScreenAsync(target);
+        await Task.WhenAll(oldLayout, unplug, reconnect);
+        if (!player.DualScreen) throw new InvalidOperationException("旧请求覆盖了新布局。");
+        var geometry = await player.Core!.ExecuteScriptAsync("""
+            (() => {
+                const el = document.querySelector('video[data-gifa-video]');
+                if (!el) return false;
+                const rect = el.getBoundingClientRect();
+                return Math.abs(rect.width - innerWidth) <= 2 && Math.abs(rect.height - innerHeight) <= 2
+                    && getComputedStyle(el).objectFit === 'contain';
+            })()
+            """);
+        if (geometry != "true") throw new InvalidOperationException("全屏比例错误。");
+        var frame = await player.CommandAsync("frame", new { x = .1, y = .1, width = .1, height = .1, edge = 96 });
+        if (Bearing.BearingFrame.Decode(frame) is null) throw new InvalidOperationException("全屏画面不可取样。");
+        await session.RunActionAsync(PlayerAction.TogglePlay);
+        await WaitAsync(() => player.Current?.Playing == false, () => "暂停未生效", 5);
+        var at = player.Current!.Position;
+        session.Settings.ForwardSeconds = 10;
+        await session.RunActionAsync(PlayerAction.SeekForward);
+        await WaitAsync(() => player.Current is { Seeking: false } state && Math.Abs(state.Position - at - 10) < 1, () => "快进未生效", 8);
+        session.Settings.BackSeconds = 3;
+        await session.RunActionAsync(PlayerAction.SeekBack);
+        await WaitAsync(() => player.Current is { Seeking: false } state && Math.Abs(state.Position - at - 7) < 1, () => "后退未生效", 8);
+        await session.RunActionAsync(PlayerAction.TogglePlay);
+        await WaitAsync(() => player.Current?.Playing == true, () => "播放未恢复", 5);
+        var rate = session.Settings.Rate;
+        await session.RunActionAsync(PlayerAction.HoldRate);
+        await session.RunActionAsync(PlayerAction.HoldRate, InputPhase.Released);
+        await WaitAsync(() => player.Current!.Position > at + 7.5 && Math.Abs(player.Current.Rate - rate) < .01,
+            () => "松开后速度未恢复", 5);
+        await player.SetDualScreenAsync(null);
+        if (player.DualScreen || player.Bounds != original || Math.Abs(session.Settings.Rate - rate) > .01)
+            throw new InvalidOperationException("浮窗或常规倍速未恢复。");
+        await player.CommandAsync("seek", 20);
+        await WaitAsync(() => player.Current is { Seeking: false, Playing: true, Position: >= 19 and < 24 }, () => "样本定位失败", 8);
+        await Task.Delay(500);
+        var layer = session.BearingTools ?? throw new InvalidOperationException("无标定组件");
+        var live = await layer.FindVideoMapAsync();
+        if (live == null || live.Votes < 2 || live.Roi.CenterX is < .13 or > .16 || live.Roi.CenterY is < .22 or > .27)
+            throw new InvalidOperationException($"多帧定位失败 {live?.Roi}");
+        await player.CommandAsync("pause");
+        await WaitAsync(() => player.Current?.Playing == false, () => "暂停失败", 5);
+        var paused = await layer.FindVideoMapAsync();
+        if (paused == null || paused.Votes != 1 || layer.StillCurrent(live))
+            throw new InvalidOperationException("暂停标定或旧提案失效检查失败");
+        var firstCrop = await layer.GuideMapAsync(player,player.Current!,default);
+        if (firstCrop?.Patch == null)
+            throw new InvalidOperationException($"影月月跟跑裁片不可用 frame={firstCrop!=null} layout={layer.ActiveLayoutId} map={live.Roi}");
+        var same = player.Video;
+        Task Observe(bool value) => session.ObserveGameAsync(() => Task.FromResult<bool?>(value));
+        await Observe(true);
+        await Observe(false);
+        var pending = new TaskCompletionSource<bool?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var oldCheck = session.ObserveGameAsync(() => pending.Task);
+        player.ToggleVisible();
+        session.ShowPlayer();
+        pending.SetResult(false);
+        await oldCheck;
+        if (!player.Visible) throw new InvalidOperationException("恢复后旧轮询隐藏了窗口");
+        await Observe(true);
+        await Observe(false);
+        if (!player.Visible) throw new InvalidOperationException("一次漏检误隐藏");
+        await Observe(false);
+        await Task.Delay(450);
+        if (player.Visible || player.Current?.Playing != false || layer.StillCurrent(paused))
+            throw new InvalidOperationException("暂停状态隐藏失败");
+        session.ShowPlayer();
+        await player.CommandAsync("play");
+        await WaitAsync(() => player.Current?.Playing == true, () => "恢复播放失败", 5);
+        var beforeHide = player.Current!.Position;
+        await Observe(true);
+        await Observe(false);
+        await Observe(false);
+        await Task.Delay(850);
+        if (player.Visible) throw new InvalidOperationException("播放状态隐藏失败");
+        session.ShowPlayer();
+        await WaitAsync(() => player.Visible && player.Video == same && player.Current is { Playing: true } state && state.Position > beforeHide + .45, () => "退出隐藏后恢复失败", 5);
+        await WaitAsync(()=>player.Current!.Position>firstCrop.Time+4,()=>"回退测试播放超时",8);
+        await player.CommandAsync("pause");
+        await WaitAsync(()=>player.Current is {Playing:false, Seeking:false},()=>"回退测试暂停失败",5);
+        var current=await layer.GuideMapAsync(player,player.Current!,default)
+            ?? throw new InvalidOperationException("回退测试视频未就绪");
+        await layer.VerifyFollowAsync(firstCrop,current);
+        await WaitAsync(()=>player.Current is {Playing:false, Seeking:false} landing &&
+            Math.Abs(landing.Position-firstCrop.Time)<.5,()=>"未回到确认的候选位置",8);
+        await session.PlayAsync(new BiliVideo("BV1gNZMYREG8", 2));
+        await WaitAsync(()=>player.Video?.Id=="BV1gNZMYREG8" && player.Current is {Ready:>=2,Playing:true,Position:>1},()=>$"穿山甲分 P 未就绪，分集={player.Video?.Part} ready={player.Current?.Ready} playing={player.Current?.Playing} time={player.Current?.Position} error={player.Current?.Error}",40);
+        if (layer.ActiveLayoutId != "pangolin") throw new InvalidOperationException("未切到穿山甲布局，请核对作者元数据");
+        await player.CommandAsync("seek", 18);
+        await WaitAsync(() => player.Current is { Seeking: false, Playing: true, Position: >= 17 and < 22 }, () => "穿山甲视频定位失败", 8);
+        await Task.Delay(450);
+        var second = await layer.FindVideoMapAsync();
+        if (second == null || second.Votes < 2 || second.Roi.CenterX is < .115 or > .155 || second.Roi.CenterY is < .22 or > .29)
+            throw new InvalidOperationException($"穿山甲多帧标定失败 {second?.Roi}");
+        var otherCrop=await layer.GuideMapAsync(player,player.Current!,default);
+        if (otherCrop?.Patch == null)
+            throw new InvalidOperationException($"穿山甲跟跑裁片不可用 frame={otherCrop!=null} layout={layer.ActiveLayoutId} map={second.Roi}");
+        session.StopPlayer();
+        using var output = new FileStream(report, FileMode.CreateNew, FileAccess.Write);
+        await JsonSerializer.SerializeAsync(output, new
+        {
+            ok = true,
+            followCrops = 2, followReentry = true, confirmedRewind = true,
+            pangolin = second.Roi,
+            pangolinVotes = second.Votes,
+            displays = session.Screens.Length,
+            target,
+            simulated = !session.Layout.Dual,
+            geometry = true,
+            overlapped = true,
+            sample = true,
+            seek = true,
+            rate,
+            restored = true,
+            live.Votes,
+            live.Roi,
+            pausedRoi = paused.Roi,
+            hideAndRestore = true
+        });
+    }
+
     internal static async Task RunAsync(DesktopSession session, string report)
     {
+        await session.ChangeDisplaysAsync("single", "", "");
         var sampleVideo = new BiliVideo("BV1KZ4y1Z7tJ", 1);
         session.Settings.Volume = 0;
         session.Settings.Muted = true;
@@ -62,9 +207,10 @@ internal static class DesktopProbe
         var resumed = session.Player!.Current!.Position;
         var second = new BiliVideo(sampleVideo.Id, 2);
         await session.PlayAsync(second);
-        await WaitAsync(() => session.Player?.Video == second && session.Player.Current is { Playing: true, Position: > 0.5, Ready: >= 2, Frames: > 0 },
-            () => "第二分 P 未成功播放：" + session.StatusText, 28);
         var resumedPlayer = session.Player!;
+        await WaitAsync(() => session.Player?.Video == second && session.Player.Current is { Playing: true, Position: > 0.5, Ready: >= 2, Frames: > 0 },
+            () => "第二分 P 未成功播放：" + session.StatusText + $"，当前分 P {resumedPlayer.Video?.Part}，就绪 {resumedPlayer.Current?.Ready}，" +
+                $"播放 {resumedPlayer.Current?.Playing}，位置 {resumedPlayer.Current?.Position}，帧数 {resumedPlayer.Current?.Frames}", 28);
         await CheckJumpAsync(PlayerAction.SeekForward, 5);
         await CheckJumpAsync(PlayerAction.SeekBack, -5);
         var secondPart = resumedPlayer.Current!.Url;
@@ -78,9 +224,20 @@ internal static class DesktopProbe
         using var output = new FileStream(report, FileMode.CreateNew, FileAccess.Write);
         await JsonSerializer.SerializeAsync(output, new
         {
-            ok = true, video = first.Url, title, dimensions = new[] { first.Width, first.Height }, first.Frames,
-            persisted = entry.Position, resumed, secondPart, launcherReopened = true,
-            relativeJumpsStayOnPart = true, desktopClickThrough = true, immersion, sharedLoginForm = true, reportType = "public video smoke"
+            ok = true,
+            video = first.Url,
+            title,
+            dimensions = new[] { first.Width, first.Height },
+            first.Frames,
+            persisted = entry.Position,
+            resumed,
+            secondPart,
+            launcherReopened = true,
+            relativeJumpsStayOnPart = true,
+            desktopClickThrough = true,
+            immersion,
+            sharedLoginForm = true,
+            reportType = "public video smoke"
         }, new JsonSerializerOptions { WriteIndented = true });
 
         async Task CheckJumpAsync(PlayerAction action, double offset)

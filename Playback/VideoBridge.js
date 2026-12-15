@@ -6,9 +6,12 @@
     let current = null;
     let configured = false;
     let compact = false;
+    let rateRevision = 0;
     let subtitles = false;
     let lastSent = 0;
     let lastAddress = location.href;
+    // SPA navigation can change the address before the previous video is replaced.
+    let mediaPart = null;
     let fitAttempts = 0;
     let subtitle = '';
     const reading = ['play', 'pause', 'playing', 'waiting', 'timeupdate', 'seeking', 'seeked', 'ended', 'ratechange', 'volumechange', 'loadstart', 'emptied', 'loadedmetadata', 'loadeddata', 'error', 'resize'];
@@ -142,12 +145,22 @@
             title: document.title.slice(0, 256), ready: current?.readyState ?? 0,
             position: current?.currentTime || 0, duration: Number.isFinite(current?.duration) ? current.duration : 0,
             playing: !!current && !current.paused && !current.ended, ended: current?.ended === true, seeking: current?.seeking === true,
-            volume: current?.volume ?? 0, muted: current?.muted ?? true, rate: current?.playbackRate ?? 1,
+            volume: current?.volume ?? 0, muted: current?.muted ?? true, rate: current?.playbackRate ?? 1, rateRevision,
             width: current?.videoWidth ?? 0, height: current?.videoHeight ?? 0, error: current?.error?.code ?? 0,
             frames: quality?.totalVideoFrames ?? 0, dropped: quality?.droppedVideoFrames ?? 0, subtitle });
     }
 
-    const onMedia = event => report(event.type);
+    let stream;
+    let revision = Math.random().toString(36);
+    function resetFollow() {
+        stream = current?.currentSrc;
+        revision = Math.random().toString(36);
+    }
+    const onMedia = event => {
+        if (event.type === 'loadedmetadata') mediaPart = partKey(location);
+        if (['loadedmetadata', 'seeking', 'seeked', 'emptied', 'loadstart'].includes(event.type)) resetFollow();
+        report(event.type);
+    };
     function discover() {
         const found = find();
         const videoChanged = found !== current;
@@ -155,6 +168,7 @@
         if (videoChanged) {
             for (const name of reading) current?.removeEventListener(name, onMedia);
             current = found;
+            mediaPart = current ? partKey(location) : null;
             for (const name of reading) current?.addEventListener(name, onMedia);
             if (compact) markCompactVideo();
         }
@@ -166,8 +180,10 @@
             report('navigation');
         }
         if (videoChanged || addressChanged) {
+            resetFollow();
             lastBearingFrame = null;
             refreshLeanPanels();
+            if (compact) style(); // native side rechecks the first ready sample
         }
         if (fitAttempts < 14 && current) {
             fitAttempts += 1;
@@ -185,11 +201,12 @@
         node.textContent = `
           .bili-header, #biliMainHeader, .international-header, .right-container, #reco_list, #commentapp, .bili-comments { display:none !important; }
           html, body { background:#000 !important; }
-          ${compact ? `html, body { overflow:hidden !important; }
+          ${compact && current?.isConnected ? `html, body { overflow:hidden !important; }
           body * { visibility:hidden !important; }
           [data-gifa-video-path] { transform:none !important; contain:none !important; overflow:visible !important; }
           video[data-gifa-video] { visibility:visible !important; position:fixed !important; inset:0 !important; width:100vw !important; height:100vh !important;
-             max-width:none !important; max-height:none !important; object-fit:contain !important; margin:0 !important; z-index:2147483646 !important; }
+             max-width:none !important; max-height:none !important; object-fit:contain !important; object-position:center !important; background:#000 !important;
+             transform:none !important; margin:0 !important; z-index:2147483646 !important; }
            #gifa-native-caption:not([hidden]) { visibility:visible !important; display:block !important; position:fixed; z-index:2147483647;
               pointer-events:none; left:50%; bottom:5vh; transform:translateX(-50%); width:max-content; max-width:92vw; box-sizing:border-box;
               padding:.18em .42em; border-radius:.2em; background:#000b; color:white; text-align:center;
@@ -269,7 +286,7 @@
             configured = true;
             if (value.autoplay && current.paused) current.play().catch(() => {});
         },
-        preferences(value) { if (!current) return; current.volume = value.volume; current.muted = value.muted; current.playbackRate = value.rate; },
+        preferences(value) { if (!current) return; rateRevision = value.rateRevision ?? 0; current.volume = value.volume; current.muted = value.muted; current.playbackRate = value.rate; },
         leanPage(value) { setLeanPage(value === true); },
         restorePosition: seekTo,
         seek: seekTo,
@@ -277,12 +294,13 @@
             const video = current;
             if (!video?.isConnected || video.readyState < 2 || !Number.isFinite(value) || value === 0 ||
                 !Number.isFinite(video.duration) || video.duration <= 0 || !Number.isFinite(video.currentTime) ||
-                video !== find() || (lastAddress !== location.href && partKey(new URL(lastAddress)) !== partKey(location))) return;
+                video !== find() || mediaPart !== partKey(location)) return false;
             // Do not seek to the exact duration; Bilibili could treat that as a finished part.
             const limit = value > 0 ? video.duration - Math.min(1, video.duration / 2) : video.duration;
             const target = Math.max(0, Math.min(limit, video.currentTime + value));
-            if (target === video.currentTime || (value > 0 && target < video.currentTime)) return;
+            if (target === video.currentTime || (value > 0 && target < video.currentTime)) return false;
             operations.seek(target);
+            return true;
         },
         toggle() { if (current) { if (current.paused) current.play().catch(() => {}); else current.pause(); } },
         pause() { current?.pause(); },
@@ -294,7 +312,7 @@
             current.play().catch(() => {});
         },
         compact(value) {
-            if (compact === (value === true)) return;
+            if (!compact && value !== true) return true;
             compact = value === true;
             if (!compact) {
                 compactCaption?.remove();
@@ -304,6 +322,16 @@
             style();
             watchCaptionRoot();
             report('subtitle', true);
+            if (!compact) return true;
+            if (current?.isConnected) {
+                const box = current.getBoundingClientRect();
+                const css = getComputedStyle(current);
+                if (box.width > 0 && box.height > 0 && css.visibility === 'visible' && css.objectFit === 'contain' &&
+                    Math.abs(box.left) <= 2 && Math.abs(box.top) <= 2 &&
+                    Math.abs(box.width - window.innerWidth) <= 2 && Math.abs(box.height - window.innerHeight) <= 2) return true;
+            }
+            operations.compact(false);
+            return false;
         },
         subtitles(value) {
             if (subtitles === (value === true)) return;
@@ -313,9 +341,41 @@
         },
         sample() { report('sample'); },
         frameBatch,
+        followFrame({url,width,height,area,reference}) {
+            if (current?.currentSrc !== stream) resetFollow();
+            if (mediaPart !== partKey(location) || lastAddress !== url || location.href !== url || !current?.isConnected ||
+                current !== find() || current.seeking || current.ended || document.hidden ||
+                current.videoWidth !== width || current.videoHeight !== height ||
+                !Number.isFinite(current.currentTime)) return null;
+            const pixels = operations.frame(area);
+            const baseline = reference ? operations.frame(reference) : null;
+            return pixels || baseline ? {pixels, baseline, time:current.currentTime, revision} : null;
+        },
+        followReady({url,stamp}) {
+            return mediaPart === partKey(location) && location.href === url && lastAddress === url && revision === stamp &&
+                !!current?.isConnected && current === find() && stream === current.currentSrc &&
+                !current.seeking && current.readyState >= 2 && !current.ended && !document.hidden;
+        },
+        followBack({url,stamp,time,deadline}) {
+            if (!operations.followReady({url,stamp}) || !Number.isFinite(deadline) || Date.now() > deadline ||
+                !Number.isFinite(time) || time < 0 || !(current.currentTime - time >= 2 && current.currentTime - time <= 150))
+                return false;
+            if (current.seekable && !Array.from({length:current.seekable.length},
+                (_,i)=> time >= current.seekable.start(i) && time <= current.seekable.end(i)).some(Boolean)) return false;
+            resetFollow();
+            current.currentTime = time;
+            return true;
+        },
+        mapSample({ url, width, height, side }) {
+            if (!current?.isConnected || current.seeking || location.href !== url ||
+                current.videoWidth !== width || current.videoHeight !== height ||
+                !Number.isInteger(side) || side < 64 || side > Math.min(width,height)) return null;
+            const pixels = operations.frame({ x:0, y:0, width:side/width, height:side/height, edge:256 });
+            return pixels ? { pixels, time:current.currentTime } : null;
+        },
         frame(area) {
             if (!current || current.readyState < 2 || !area || !current.videoWidth || !current.videoHeight) return null;
-            const edge = Math.max(8, Math.min(160, Number(area.edge) || 96));
+            const edge = Math.max(8, Math.min(256, Number(area.edge) || 96));
             const surface = document.createElement('canvas'); surface.width = surface.height = edge;
             try {
                 const context = surface.getContext('2d', { willReadFrequently: true });

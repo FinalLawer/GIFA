@@ -24,7 +24,7 @@ if (-not (Test-Path -LiteralPath $App -PathType Leaf) -or -not (Test-Path -Liter
   throw 'An independent publish directory with the app and hardware helper is required.'
 }
 foreach ($Item in Get-ChildItem -LiteralPath $Source -Recurse -Force) {
-  if (($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $Item.Name -in @('data','WebView2','WebView2Profile','settings.json','bearing.json','.gifa-csharp-data','Cookies','Preferences')) {
+  if (($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $Item.Name -like 'lan-v1.dat*' -or $Item.Name -in @('data','WebView2','WebView2Profile','settings.json','bearing.json','.gifa-csharp-data','Cookies','Preferences','gamepad.json')) {
     throw 'Publish directory contains a link or a runtime profile and cannot be archived.'
   }
 }

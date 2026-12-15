@@ -31,6 +31,8 @@ public partial class Launcher : Window
     private bool closing;
     private bool closeRequestPending;
     private bool? appliedLightTheme;
+    private bool standardUser;
+    private bool settingsExpanded = true;
 
     internal Launcher(DesktopSession host)
     {
@@ -40,12 +42,12 @@ public partial class Launcher : Window
         Width = Math.Round(Math.Min(1280, Math.Min(Math.Max(800, work.Width - 80), Math.Max(450, work.Height - 70) * 16 / 9)));
         Height = Math.Round(Width * 9 / 16);
         using var identity = WindowsIdentity.GetCurrent();
-        ElevationBanner.Visibility = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)
-            ? Visibility.Collapsed : Visibility.Visible;
+        standardUser = !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); ToastBox.Visibility = Visibility.Collapsed; };
         HoldRateControl.DisplayMemberPath = nameof(RateChoice.Label);
         HoldRateControl.ItemsSource = new[] { 1.25, 1.5, 2d, 2.5, 3d }.Select(rate => new RateChoice(rate)).ToArray();
         ApplySidebar(host.Settings.SidebarExpanded);
+        RefreshDisplays();
         SetupGuideList();
         GuideNavigation.IsChecked = true;
         AllFilter.IsChecked = true;
@@ -88,16 +90,25 @@ public partial class Launcher : Window
 
     private void SidebarClicked(object sender, RoutedEventArgs args)
     {
-        host.Settings.SidebarExpanded = !SidebarExpanded;
-        ApplySidebar(host.Settings.SidebarExpanded);
-        host.SaveSoon();
+        if (GuideNavigation.IsChecked==true)
+        {
+            host.Settings.SidebarExpanded=!SidebarExpanded;
+            host.SaveSoon();
+        }
+        else settingsExpanded=!SidebarExpanded;
+        ApplySidebar(!SidebarExpanded);
     }
 
     private void PageSelected(object sender, RoutedEventArgs args)
     {
         if (sender is not RadioButton { Tag: string page } || GuidePage is null) return;
         EndRecording();
-        PageTitle.Text = page switch { "bearing" => "方位标定", "player" => "浮窗设置", "shortcuts" => "快捷键", "settings" => "设置", _ => "攻略队列" };
+        PageTitle.Text = ((RadioButton)sender).Content.ToString();
+        ApplySidebar(page=="guides" ? host.Settings.SidebarExpanded : settingsExpanded);
+        ElevationBanner.Visibility = standardUser && page=="shortcuts" ? Visibility.Visible : Visibility.Collapsed;
+        VideoPage.Visibility = PageVisibility("video");
+        LinkPage.Visibility = PageVisibility("link");
+        PadPage.Visibility = PageVisibility("pad");
         PageIcon.Symbol = page;
         GuidePage.Visibility = PageVisibility("guides");
         BearingPage.Visibility = PageVisibility("bearing");
@@ -105,6 +116,64 @@ public partial class Launcher : Window
         ShortcutsPage.Visibility = PageVisibility("shortcuts");
         SettingsPage.Visibility = PageVisibility("settings");
         Visibility PageVisibility(string name) => page == name ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SearchSettings(object sender, TextChangedEventArgs args)
+    {
+        if (SettingsResults==null) return;
+        SettingsResults.Children.Clear();
+        var query=SettingsSearch.Text.Trim();
+        if (query.Length==0) return;
+        (RadioButton Nav, FrameworkElement Target,string Title,string Keywords)[] entries =
+        [
+            (BearingNavigation,BearingSettings,"选择攻略布局、对齐游戏","方位 标定 穿山甲 影月月 自动识别 摆放 圆环 取样"),
+            (BearingNavigation,BearingSettings,"显示博主位置、查找回退位置","智能跟跑 地形 金环 菱形 红箭头 绿弧 方向 识别详情"),
+            (DisplayNavigation,DisplayMode,"选择游戏屏和攻略屏","显示与布局 扩展屏 自动 双屏 交换 主屏 副屏"),
+            (DisplayNavigation,HideOnGameExit,"退出原神后隐藏攻略","自动关闭 隐藏标记"),
+            (DisplayNavigation,FloatHint,"置顶、透明度、点击穿透","不透明度 沉浸 只显示视频 变淡"),
+            (VideoNavigation,VolumeControl,"视频音量、隐藏推荐","声音 静音 网页"),
+            (VideoNavigation,HoldRateControl,"长按加速与循环倍速","播放速度"),
+            (VideoNavigation,ProjectionSettings,"弹幕与字幕","投影 字号"),
+            (ShortcutsNavigation,ShortcutOptions,"修改键位与前进、后退时长","鼠标 侧键 键盘 预设 猫娘 前台 回退 加速"),
+            (PadNavigation,GamepadSettings,"设置摇杆圆盘","手柄 L3 Xbox PS"),
+            (LinkNavigation,NetworkRole,"两台电脑配对","电脑 局域网 配对码 连接 本机 LAN 播放端 游戏端"),
+            (GeneralNavigation,ResumePreference,"启动时续播、关闭到托盘","打开 继续播放 退出"),
+            (GeneralNavigation,ThemeButton,"切换深色和浅色","主题 外观 颜色模式 夜间"),
+            (GeneralNavigation,UpdateSettings,"软件更新","版本 更新 关于 GIFA")
+        ];
+        foreach (var (nav,target,title,words) in entries)
+        {
+            if (!$"{nav.Content} {title} {words}".Contains(query,StringComparison.OrdinalIgnoreCase)) continue;
+            var result=new Button { Content=$"{nav.Content}   ›   {title}", HorizontalContentAlignment=HorizontalAlignment.Left,
+                Margin=new Thickness(0,0,0,6), MinHeight=32 };
+            result.Click+=(_,_) =>
+            {
+                SettingsSearch.Clear();
+                nav.IsChecked=true;
+                nav.Focus();
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (!target.IsVisible) return;
+                    if (target==BearingSettings && title.Contains("回退")) BearingPage.ScrollToBottom();
+                    else if (target==BearingSettings) BearingPage.ScrollToTop();
+                    else if (target==UpdateSettings) SettingsPage.ScrollToBottom();
+                    else target.BringIntoView();
+                }));
+            };
+            SettingsResults.Children.Add(result);
+        }
+        if (SettingsResults.Children.Count==0)
+            SettingsResults.Children.Add(new TextBlock { Text="没找到相关设置，试试更短的关键词。",Margin=new Thickness(0,0,0,14) });
+    }
+
+    private void SettingsSearchKey(object sender, KeyEventArgs args)
+    {
+        if (args.Key==Key.Escape) { SettingsSearch.Clear(); args.Handled=true; }
+        if (args.Key==Key.Enter && SettingsResults.Children.OfType<Button>().FirstOrDefault() is { } first)
+        {
+            first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            args.Handled=true;
+        }
     }
 
     private void ShowShortcutsClicked(object sender, RoutedEventArgs args)
@@ -152,17 +221,107 @@ public partial class Launcher : Window
         var player = host.Player;
         StopPlayerButton.Visibility = player is null ? Visibility.Collapsed : Visibility.Visible;
         if (ActualWidth > 0) UpdateToolbarDensity(ActualWidth);
-        var label = player is null ? "浮窗未启动" : player.Immersive ? "沉浸模式" : player.Visible ? "浮窗已启动" : "浮窗已隐藏";
+        var label = host.LanClient ? (host.RemoteVisible ? "远程攻略" : host.RemoteReady ? "远程已隐藏" : "等待攻略") : player is null ? "浮窗未启动" : player.DualScreen && player.Visible ? "双屏攻略" : player.Immersive ? "沉浸模式" : player.Visible ? "浮窗已启动" : "浮窗已隐藏";
         if (PlayerState.Text != label)
         {
             PlayerState.Text = label;
             PlayerIndicator.SetResourceReference(System.Windows.Shapes.Ellipse.FillProperty,
-                player?.Visible == true ? "SuccessBrush" : "DimBrush");
+                player?.Visible == true || host.RemoteVisible ? "SuccessBrush" : "DimBrush");
         }
         Immersion.IsChecked = player?.Immersive == true;
         Pass.IsChecked = player?.Passthrough == true;
-        Pass.IsEnabled = player is { Immersive: false };
+        Pass.IsEnabled = player is { Immersive: false, DualScreen: false };
+        Immersion.IsEnabled = !host.LanClient && player is { DualScreen:false };
+        FloatHint.Text=host.LanClient ? "请在播放攻略的电脑上调整浮窗。" :
+            player?.DualScreen==true ? "当前全屏播放。切到浮窗后，可以调整下方选项。" :
+            player==null ? "打开攻略浮窗后，可以使用「只显示视频」和「点击穿过浮窗」。" :
+            player.Immersive ? "已隐藏播放控件。关闭「只显示视频」可恢复操作。" : "以下选项只影响浮窗。";
+        VideoAdvice.Visibility=host.LanClient ? Visibility.Visible : Visibility.Collapsed;
+        VideoAdvice.Text="当前由另一台电脑播放。下方设置仅用于本机播放。";
+        Pin.IsEnabled = Fade.IsEnabled = OpacityControl.IsEnabled = !host.LanClient && player?.DualScreen != true;
     }
+
+    private void ChangeGameExit(object sender, RoutedEventArgs args)
+    {
+        host.Settings.HideOnGameExit = HideOnGameExit.IsChecked == true;
+        host.ResetGameWatch();
+        host.SaveSoon();
+    }
+
+    private bool changingScreens;
+    internal void RefreshDisplays()
+    {
+        changingScreens = true;
+        try
+        {
+            HideOnGameExit.Visibility = MarkerVisibility.Visibility = host.LanHost ? Visibility.Collapsed : Visibility.Visible;
+            HideOnGameExit.IsChecked = host.Settings.HideOnGameExit;
+            DisplayMode.SelectedValue = host.Settings.ScreenMode;
+            GameDisplay.ItemsSource = VideoDisplay.ItemsSource = host.Screens;
+            GameDisplay.SelectedItem = host.Layout.Game ?? host.Screens.FirstOrDefault(s => s.Id == host.Settings.GameScreen) ?? host.Screens.FirstOrDefault();
+            VideoDisplay.SelectedItem = host.Layout.Video ?? host.Screens.FirstOrDefault(s => s.Id == host.Settings.VideoScreen) ??
+                host.Screens.FirstOrDefault(s => !Equals(s, GameDisplay.SelectedItem));
+            GameDisplay.IsEnabled = VideoDisplay.IsEnabled = host.Screens.Length >= 2;
+            bool remote=host.LanHost || host.LanClient;
+            bool manual=host.Settings.ScreenMode=="dual";
+            ModeRow.Visibility=remote ? Visibility.Collapsed : Visibility.Visible;
+            DisplayPair.Visibility=host.Screens.Length>=2 && (remote || manual) ? Visibility.Visible : Visibility.Collapsed;
+            SwapButton.Visibility=remote ? Visibility.Collapsed : Visibility.Visible;
+            Grid.SetColumn(VideoScreenSelector,host.LanHost ? 0 : 2);
+            Grid.SetColumnSpan(VideoScreenSelector,host.LanHost ? 3 : 1);
+            Grid.SetColumnSpan(GameScreenSelector,host.LanClient ? 3 : 1);
+            GameScreenSelector.Visibility=host.LanHost ? Visibility.Collapsed : Visibility.Visible;
+            VideoScreenSelector.Visibility=host.LanClient ? Visibility.Collapsed : Visibility.Visible;
+            DisplayHint.Text=host.Settings.ScreenMode switch
+            {
+                "single" => "攻略以小窗播放，接入其他屏幕时也不变。",
+                "dual" => "分别选择游戏屏和攻略屏。只移动攻略和标记，不移动原神。",
+                _ => "一块屏幕用浮窗。连接扩展屏后，攻略自动在游戏以外的屏幕全屏播放。"
+            };
+            DisplayAdvice.Text=remote ? "要改回同一台电脑播放，请到「双机连接」选择「回到本机」。" :
+                manual && host.Screens.Length<2 ? "请接入第二块屏幕，并将 Windows 多显示器设为扩展。" :
+                host.Settings.ScreenMode=="auto" && host.Screens.Length>=2 ? "要交换两块屏幕，请选「双屏 · 手动指定」。" :
+                "看不到小地图标记时，请先将原神设为窗口或无边框模式。";
+            DisplaySummary.Text = host.Layout.Status;
+            MarkerVisibility.Content = host.MarkerHidden ? "显示地图标记" : "隐藏地图标记";
+        }
+        finally { changingScreens = false; }
+    }
+
+    private async void DisplayModeChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (changingScreens || DisplayMode.SelectedValue is not string mode) return;
+        await host.TryAsync(() => host.ChangeDisplaysAsync(mode, mode == "auto" ? "" : host.Settings.GameScreen,
+            mode == "auto" ? "" : host.Settings.VideoScreen));
+    }
+
+    private async void ScreenChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (changingScreens || GameDisplay.SelectedItem is not DisplayTarget game || VideoDisplay.SelectedItem is not DisplayTarget video) return;
+        if (game == video)
+        {
+            var previous = args.RemovedItems.OfType<DisplayTarget>().FirstOrDefault(s => host.Screens.Contains(s) && s != game)
+                ?? host.Screens.FirstOrDefault(s => s != game);
+            if (previous == null) return;
+            if (sender == GameDisplay) video = previous;
+            else game = previous;
+        }
+        var mode = host.LanHost ? host.Settings.ScreenMode : "dual";
+        var gameId = mode=="dual" ? game.Id : host.Settings.GameScreen;
+        await host.TryAsync(() => host.ChangeDisplaysAsync(mode, gameId, video.Id));
+    }
+
+    private async void SwapDisplays(object sender, RoutedEventArgs args)
+    {
+        if (GameDisplay.SelectedItem is DisplayTarget game && VideoDisplay.SelectedItem is DisplayTarget video)
+            await host.TryAsync(() => host.ChangeDisplaysAsync("dual", video.Id, game.Id));
+        else host.Status("请先连接扩展屏。");
+    }
+
+    private async void DetectDisplays(object sender, RoutedEventArgs args) =>
+        await host.TryAsync(() => host.ChangeDisplaysAsync(host.Settings.ScreenMode, host.Settings.GameScreen, host.Settings.VideoScreen));
+    private void MarkerVisibilityClicked(object sender, RoutedEventArgs args) => host.ToggleMarker();
+    private void GoToBearing(object sender, RoutedEventArgs args) => BearingNavigation.IsChecked = true;
 
     internal void BindProjectionSettings(FrameworkElement content) => ProjectionSettings.Content = content;
     internal void BindUpdateSettings(FrameworkElement content) => UpdateSettings.Content = content;
@@ -237,8 +396,8 @@ public partial class Launcher : Window
     private void SetPalette(bool light)
     {
         if (appliedLightTheme == light) return;
-        var palette = new ResourceDictionary { Source = new Uri(light ? "Themes/Light.xaml" : "Themes/Dark.xaml", UriKind.Relative) };
-        Application.Current.Resources.MergedDictionaries[0] = palette;
+        var palette = new ResourceDictionary { Source = new Uri(light ? "/GIFA;component/Themes/Light.xaml" : "/GIFA;component/Themes/Dark.xaml", UriKind.Relative) };
+        Application.Current.Resources.MergedDictionaries[0]=palette;
         appliedLightTheme = light;
         ThemeLabel.Text = light ? "切换为深色" : "切换为浅色";
         ThemeIcon.Symbol = light ? "moon" : "sun";
@@ -284,7 +443,15 @@ public partial class Launcher : Window
             return;
         }
         if (recording is not null) { CaptureKey(args); return; }
-        if (args.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control)
+        if (args.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            args.Handled=true;
+            GeneralNavigation.IsChecked=true;
+            SettingsPage.ScrollToTop();
+            SettingsSearch.Focus();
+            SettingsSearch.SelectAll();
+        }
+        else if (args.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control)
         {
             args.Handled = true;
             GuideNavigation.IsChecked = true;
@@ -304,7 +471,7 @@ public partial class Launcher : Window
         base.OnDeactivated(args);
     }
 
-    internal void ForceClose() { closing = true; Close(); }
+    internal void ForceClose() { search?.Cancel(); closing = true; Close(); }
     protected override void OnClosing(System.ComponentModel.CancelEventArgs args)
     {
         base.OnClosing(args);

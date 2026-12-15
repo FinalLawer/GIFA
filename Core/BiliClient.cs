@@ -15,6 +15,7 @@ public sealed record BiliPart(int Number, string Title, long Cid, int Seconds);
 
 public sealed record BiliMetadata(string Id, string Title, string Owner, string Cover, IReadOnlyList<BiliPart> Parts)
 {
+    public long OwnerId { get; init; }
     public string? AvAlias { get; init; }
 }
 
@@ -172,7 +173,7 @@ public sealed class BiliClient : IDisposable
 
         return new(bvid ?? requestedId, CoreValues.Text(String(data, "title"), 256),
             CoreValues.Text(String(Property(data, "owner"), "name"), 128), BiliAddress.CoverUrl(String(data, "pic")),
-            pages.AsReadOnly()) { AvAlias = av };
+            pages.AsReadOnly()) { AvAlias = av, OwnerId = Long(Property(data, "owner"), "mid") };
     }
 
     public void Dispose() => _http.Dispose();

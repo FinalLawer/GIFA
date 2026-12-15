@@ -19,6 +19,7 @@ internal sealed class NativeVideoWindow : IDisposable
     private const long MinimizeBox = 0x00020000L;
     private const long ClipChildren = 0x02000000L;
     private const long VisibleStyle = 0x10000000L;
+    private const long MinimizedStyle = 0x20000000L;
     private const long Layered = 0x80000;
     private const long Transparent = 0x20;
     private const long NoActivate = 0x08000000;
@@ -32,6 +33,8 @@ internal sealed class NativeVideoWindow : IDisposable
     private bool closed;
     private bool addressOpen = true;
     private WindowBounds? beforeImmersion;
+    private WindowBounds? beforeDual;
+    private bool positioning;
     private WindowBounds? lastNormalBounds;
     private long beforeStyle;
     private bool pinned = true;
@@ -42,6 +45,7 @@ internal sealed class NativeVideoWindow : IDisposable
     internal event Action? Closed;
     public IntPtr Handle { get; private set; }
     public bool Immersive => beforeImmersion is not null;
+    public bool DualScreen { get; private set; }
     public bool Visible => !closed && Handle != IntPtr.Zero && IsWindowVisible(Handle) && !IsIconic(Handle);
     public bool PassThrough => !closed && (GetWindowLongPtr(Handle, -20).ToInt64() & (Layered | Transparent)) == (Layered | Transparent);
     internal bool IsForeground => !closed && GetForegroundWindow() == Handle;
@@ -56,6 +60,13 @@ internal sealed class NativeVideoWindow : IDisposable
             if (Handle == IntPtr.Zero || !GetClientRect(Handle, out var rect) || rect.Width <= 0 || rect.Height <= 0)
                 return new(Rectangle.Empty, Rectangle.Empty, Rectangle.Empty, scale);
             if (Immersive) return new(Rectangle.Empty, new(0, 0, rect.Width, rect.Height), Rectangle.Empty, scale);
+            if (DualScreen)
+            {
+                var barWidth = Math.Min(rect.Width, Pixels(896, scale));
+                var barHeight = Pixels(FooterHeight + 8, scale);
+                return new(Rectangle.Empty, new(0, 0, rect.Width, rect.Height),
+                    new((rect.Width - barWidth) / 2, Math.Max(0, rect.Height - barHeight - Pixels(20, scale)), barWidth, barHeight), scale);
+            }
             var edge = Pixels(1, scale);
             var width = Math.Max(0, rect.Width - 2 * edge);
             var height = Math.Max(0, rect.Height - 2 * edge);
@@ -157,7 +168,7 @@ internal sealed class NativeVideoWindow : IDisposable
     public void SetPinned(bool value)
     {
         pinned = value;
-        if (!closed) SetWindowPos(Handle, (IntPtr)(pinned ? -1 : -2), 0, 0, 0, 0, 0x13);
+        if (!closed) SetWindowPos(Handle, (IntPtr)(DualScreen || pinned ? -1 : -2), 0, 0, 0, 0, 0x13);
     }
 
     public bool SetPresentation(bool pass, double opacity)
@@ -169,6 +180,7 @@ internal sealed class NativeVideoWindow : IDisposable
         var next = old & ~(Layered | Transparent | NoActivate);
         if (layered) next |= Layered;
         if (pass) next |= Transparent | NoActivate;
+        if (DualScreen) next |= NoActivate;
         if (next != old) SetWindowLongPtr(Handle, -20, (IntPtr)next);
         if (layered && !SetLayeredWindowAttributes(Handle, 0, alpha, 2))
         {
@@ -176,17 +188,71 @@ internal sealed class NativeVideoWindow : IDisposable
             return false;
         }
         if (IsWindowEnabled(Handle) == pass) EnableWindow(Handle, !pass);
-        return PassThrough == pass && IsWindowEnabled(Handle) != pass;
+        return PassThrough == pass && IsWindowEnabled(Handle) != pass &&
+            (!DualScreen || (GetWindowLongPtr(Handle, -20).ToInt64() & (Layered | Transparent | NoActivate)) == NoActivate);
     }
 
-    public WindowBounds? SaveBounds() => beforeImmersion ?? (IsIconic(Handle) ? lastNormalBounds : CurrentBounds());
+    public WindowBounds? SaveBounds() => beforeDual ?? beforeImmersion ?? (IsIconic(Handle) ? lastNormalBounds : CurrentBounds());
 
     private WindowBounds? CurrentBounds() => !closed && GetWindowRect(Handle, out var rect)
         ? new(rect.Left, rect.Top, rect.Width, rect.Height) : null;
 
+    public bool SetDualScreen(Rectangle? target)
+    {
+        if (closed || Immersive) return false;
+        var success = true;
+        if (target is { } screen)
+        {
+            if (screen.Width <= 0 || screen.Height <= 0) return false;
+            if (!DualScreen)
+            {
+                beforeDual = SaveBounds();
+                if (beforeDual is null) return false;
+                beforeStyle = GetWindowLongPtr(Handle, -16).ToInt64() & ~MinimizedStyle;
+            }
+            DualScreen = true;
+            if (IsIconic(Handle)) ShowWindow(Handle, 4);
+            SetWindowLongPtr(Handle, -16, (IntPtr)(Popup | ClipChildren | (GetWindowLongPtr(Handle, -16).ToInt64() & VisibleStyle)));
+            if (SetWindowRgn(Handle, IntPtr.Zero, true) == 0) return false;
+            lastRegion = default;
+            var full = new WindowBounds(screen.X, screen.Y, screen.Width, screen.Height);
+            SetBounds(full);
+            SetPinned(pinned);
+            if (CurrentBounds() != full || (GetWindowLongPtr(Handle, -16).ToInt64() & ResizeFrame) != 0) return false;
+        }
+        else if (beforeDual is { } saved)
+        {
+            DualScreen = false;
+            var style = (beforeStyle & ~VisibleStyle) | (GetWindowLongPtr(Handle, -16).ToInt64() & VisibleStyle);
+            SetWindowLongPtr(Handle, -16, (IntPtr)style);
+            var restored = VisibleBounds(saved);
+            SetBounds(restored);
+            SetPinned(pinned);
+            success = CurrentBounds() == restored && (GetWindowLongPtr(Handle, -16).ToInt64() & ResizeFrame) != 0;
+            beforeDual = null;
+            UpdateRegion();
+        }
+        GeometryChanged?.Invoke();
+        return success;
+    }
+
+    // The previous floating monitor may itself have been disconnected.
+    private WindowBounds VisibleBounds(WindowBounds saved)
+    {
+        var title = new NativeRect { Left = (int)saved.X, Top = (int)saved.Y,
+            Right = (int)(saved.X + saved.Width), Bottom = (int)saved.Y + TitleHeight };
+        var monitor = MonitorFromRect(ref title, 0);
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info) &&
+            Math.Min(title.Right, info.Monitor.Right) - Math.Max(title.Left, info.Monitor.Left) >= 100 &&
+            Math.Min(title.Bottom, info.Monitor.Bottom) - Math.Max(title.Top, info.Monitor.Top) >= 16) return saved;
+        var work = GetScreen(Handle).Work;
+        return new(work.Left, work.Top, Math.Min(saved.Width, work.Width), Math.Min(saved.Height, work.Height));
+    }
+
     public void SetImmersion(bool on, double aspect)
     {
-        if (closed) return;
+        if (closed || DualScreen) return;
         if (on)
         {
             if (beforeImmersion is null)
@@ -227,8 +293,16 @@ internal sealed class NativeVideoWindow : IDisposable
     private static bool Near(double left, double right) => Math.Abs(left - right) <= 10;
     private static int Pixels(double dips, double scale) => (int)Math.Round(dips * scale);
 
-    private void SetBounds(WindowBounds bounds) => SetWindowPos(Handle, IntPtr.Zero, (int)Math.Round(bounds.X), (int)Math.Round(bounds.Y),
-        (int)Math.Round(bounds.Width), (int)Math.Round(bounds.Height), 0x34);
+    private void SetBounds(WindowBounds bounds)
+    {
+        positioning = true;
+        try
+        {
+            SetWindowPos(Handle, IntPtr.Zero, (int)Math.Round(bounds.X), (int)Math.Round(bounds.Y),
+                (int)Math.Round(bounds.Width), (int)Math.Round(bounds.Height), 0x34);
+        }
+        finally { positioning = false; }
+    }
 
     internal static Point ScreenPoint(IntPtr lParam) => new(unchecked((short)(long)lParam), unchecked((short)((long)lParam >> 16)));
     internal static bool GetCursor(out Point point) => GetCursorPos(out point);
@@ -242,7 +316,7 @@ internal sealed class NativeVideoWindow : IDisposable
 
     internal int ResizeHit(Point point)
     {
-        if (Immersive || !GetWindowRect(Handle, out var rect)) return 1;
+        if (Immersive || DualScreen || !GetWindowRect(Handle, out var rect)) return 1;
         var edge = Math.Max(2, Pixels(4, Scale));
         var x = point.X - rect.Left;
         var y = point.Y - rect.Top;
@@ -259,7 +333,7 @@ internal sealed class NativeVideoWindow : IDisposable
 
     private void UpdateRegion()
     {
-        if (IsIconic(Handle) || !GetWindowRect(Handle, out var rect)) return;
+        if (DualScreen || IsIconic(Handle) || !GetWindowRect(Handle, out var rect)) return;
         var radius = Pixels(8, Scale);
         var next = (rect.Width, rect.Height, radius);
         if (lastRegion == next) return;
@@ -283,25 +357,26 @@ internal sealed class NativeVideoWindow : IDisposable
                 var point = ScreenPoint(lParam);
                 var edge = ResizeHit(point);
                 if (edge != 1) return new(edge);
-                return !Immersive && GetWindowRect(Handle, out var rect) && point.Y - rect.Top < Pixels(TitleHeight + 1, Scale)
+                return !Immersive && !DualScreen && GetWindowRect(Handle, out var rect) && point.Y - rect.Top < Pixels(TitleHeight + 1, Scale)
                     ? new(2) : new(1);
             case 0x0021: return new(3);
             case 0x0024:
-                if (Immersive) break;
+                if (Immersive || DualScreen) break;
                 var minmax = Marshal.PtrToStructure<MinMaxInfo>(lParam);
                 minmax.MinTrack = new(Pixels(240, Scale), Pixels(150, Scale));
                 Marshal.StructureToPtr(minmax, lParam, false);
                 return IntPtr.Zero;
             case 0x0003:
             case 0x0005:
-                if (!Immersive && !IsIconic(Handle)) lastNormalBounds = CurrentBounds();
+                if (!Immersive && !DualScreen && !IsIconic(Handle)) lastNormalBounds = CurrentBounds();
                 if (message == 0x0005) UpdateRegion();
                 GeometryChanged?.Invoke();
                 if (message == 0x0005) VisibilityChanged?.Invoke();
                 break;
             case 0x02E0:
                 var bounds = Marshal.PtrToStructure<NativeRect>(lParam);
-                SetBounds(new WindowBounds(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
+                // Explicit monitor and restore rectangles are already in physical pixels.
+                if (!positioning && !DualScreen) SetBounds(new WindowBounds(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
                 UpdateRegion();
                 GeometryChanged?.Invoke();
                 return IntPtr.Zero;

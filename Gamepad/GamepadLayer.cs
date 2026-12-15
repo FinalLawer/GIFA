@@ -28,6 +28,7 @@ internal sealed class GamepadLayer : IDisposable
     private GamepadBindings bindings;
     private WeakReference<TextBlock>? statusView;
     private BrowserPlayer? player;
+    private bool remoteAvailable;
     private GamepadDisc? disc;
     private nint anchor;
     private PollerStatus pollerStatus = PollerStatus.Connecting;
@@ -51,7 +52,7 @@ internal sealed class GamepadLayer : IDisposable
     internal FrameworkElement SettingsPanel()
     {
         dispatcher.VerifyAccess();
-        var panel = new StackPanel { Margin = new Thickness(0, 20, 0, 0) };
+        var panel = new StackPanel();
         var reset = SettingsRows.Button("恢复默认");
         AutomationProperties.SetName(reset, "恢复默认手柄映射");
         panel.Children.Add(SettingsRows.Heading("手柄快捷键", SettingsIcon.Compass, reset));
@@ -65,7 +66,7 @@ internal sealed class GamepadLayer : IDisposable
         {
             if (disposed || settings.EnableGamepad == (enable.IsChecked == true)) return;
             settings.EnableGamepad = enable.IsChecked == true;
-            Update(player);
+            Update(player, remoteAvailable);
             save();
         };
 
@@ -105,7 +106,7 @@ internal sealed class GamepadLayer : IDisposable
             AutomationProperties.SetName(menu, tooltip);
             DockPanel.SetDock(menu, Dock.Right);
             row.Children.Add(menu);
-            var label = SettingsRows.Text(direction.Id, size: 12);
+            var label = SettingsRows.Text(direction.Title, size: 12);
             label.FontFamily = monospace;
             label.VerticalAlignment = VerticalAlignment.Center;
             row.Children.Add(label);
@@ -135,26 +136,27 @@ internal sealed class GamepadLayer : IDisposable
                     index % 2 == 0 ? new Thickness(0, 0, 12, 0) : new Thickness(12, 0, 0, 0);
             double listWidth = width - (sideBySide ? GamepadDiscPreview.Extent + 16 : 0);
             double columnWidth = twoColumns ? (listWidth - 24) / 2 : listWidth;
-            foreach (var menu in selections) menu.Width = Math.Clamp(columnWidth - 30, 52, 230);
+            foreach (var menu in selections) menu.Width = Math.Clamp(columnWidth - 40, 52, 230);
         };
         panel.Children.Add(body);
-        var tip = SettingsRows.Text("按住左摇杆（PS 的 L3 / Xbox 的 LS）打开圆盘，推右摇杆选择动作，回中执行。提前松开左摇杆可取消。「长按加速」在推到该方向时开始，离开方向或松开左摇杆即恢复。", muted: true, size: 12);
+        var tip = SettingsRows.Text("按住左摇杆（L3 / LS），推右摇杆选择动作，回中执行。先松开左摇杆可取消。长按加速在选中时立即生效，移开即恢复。", muted: true, size: 12);
         tip.Margin = new Thickness(0, 8, 0, 0);
-        panel.Children.Add(tip);
+        panel.Children.Insert(2,tip);
         RefreshSelections();
         reset.Click += (_, _) => { if (!disposed && SaveBindings(GamepadBindings.Defaults())) RefreshSelections(); };
         RefreshStatus();
         return panel;
     }
 
-    internal void Update(BrowserPlayer? player)
+    internal void Update(BrowserPlayer? player, bool remoteAvailable = false)
     {
         dispatcher.VerifyAccess();
         if (disposed) return;
-        var next = player is { Visible: true } ? player.Handle : 0;
-        if (!ReferenceEquals(this.player, player) || next != anchor) CancelSession();
+        if (remoteAvailable) player = null;
+        if (!ReferenceEquals(this.player, player) || remoteAvailable != this.remoteAvailable) CancelSession();
         this.player = player;
-        anchor = next;
+        this.remoteAvailable = remoteAvailable;
+        RefreshAnchor();
         if (!settings.EnableGamepad)
         {
             StopPoller();
@@ -165,12 +167,27 @@ internal sealed class GamepadLayer : IDisposable
         else if (disc is { IsVisible: true } visible && !TryPlace(visible, null, repositionOnly: true)) CancelSession();
     }
 
-    private bool CanUseGamepad() => !disposed && settings.EnableGamepad && anchor != 0 && player is { Visible: true } &&
+    internal static nint DiscAnchor(nint visiblePlayer, bool remoteAvailable, nint foreground) =>
+        remoteAvailable ? foreground : visiblePlayer;
+
+    private void RefreshAnchor()
+    {
+        // The client has no browser window. Keep the disc on the foreground monitor
+        // and cancel pending input if focus moves before the next stick report.
+        var next = DiscAnchor(player is { Visible: true } ? player.Handle : 0, remoteAvailable,
+            remoteAvailable ? GameForeground.GetForegroundWindow() : 0);
+        if (next == anchor) return;
+        CancelSession();
+        anchor = next;
+    }
+
+    private bool CanUseGamepad() => !disposed && settings.EnableGamepad && anchor != 0 && (remoteAvailable || player is { Visible: true }) &&
         !locked && !suspended && (SuppressInput?.Invoke() != true) &&
         Keyboard.FocusedElement is not (TextBoxBase or PasswordBox);
 
     private void HandleReport(GamepadReport report)
     {
+        if (remoteAvailable) RefreshAnchor();
         var result = controls.Update(report, bindings, CanUseGamepad());
         if (result.DeviceListChanged) RefreshStatus();
         if (result.Selection is not { } selection) return;
@@ -393,6 +410,7 @@ internal sealed class GamepadLayer : IDisposable
         disposed = true;
         StopPoller();
         player = null;
+        remoteAvailable = false;
         anchor = 0;
     }
 }

@@ -89,7 +89,7 @@ public sealed class SettingsStore
         LastPageCount = Integer(root, nameof(AppSettings.LastPageCount)),
         LastWatchedAt = Date(root, nameof(AppSettings.LastWatchedAt)),
         LightTheme = Boolean(root, nameof(AppSettings.LightTheme)),
-        SidebarExpanded = Boolean(root, nameof(AppSettings.SidebarExpanded)),
+        SidebarExpanded = Boolean(root, nameof(AppSettings.SidebarExpanded), true),
         CloseAction = Text(root, nameof(AppSettings.CloseAction)) switch
         {
             nameof(LauncherCloseAction.HideToTray) => LauncherCloseAction.HideToTray,
@@ -109,6 +109,16 @@ public sealed class SettingsStore
         EnableSubtitle = Boolean(root, nameof(AppSettings.EnableSubtitle)),
         EnableBearing = Boolean(root, nameof(AppSettings.EnableBearing)),
         EnableViewBearing = Boolean(root, nameof(AppSettings.EnableViewBearing)),
+        EnableFollow = Boolean(root, nameof(AppSettings.EnableFollow)),
+        LanRole = Text(root, nameof(AppSettings.LanRole)) ?? "local",
+        LanAddress = Text(root, nameof(AppSettings.LanAddress)) ?? "",
+        ScreenMode = Text(root, nameof(AppSettings.ScreenMode)) ?? "single",
+        GameScreen = Text(root, nameof(AppSettings.GameScreen)) ?? "",
+        VideoScreen = Text(root, nameof(AppSettings.VideoScreen)) ?? "",
+        HideOnGameExit = Boolean(root, nameof(AppSettings.HideOnGameExit), false),
+        GameOnlyHotkeys = Boolean(root, nameof(AppSettings.GameOnlyHotkeys)),
+        ForwardSeconds = Integer(root, nameof(AppSettings.ForwardSeconds), 5),
+        BackSeconds = Integer(root, nameof(AppSettings.BackSeconds), 5),
         EnableGamepad = Boolean(root, nameof(AppSettings.EnableGamepad)),
         DanmakuOpacity = Number(root, nameof(AppSettings.DanmakuOpacity), .8),
         DanmakuScale = Number(root, nameof(AppSettings.DanmakuScale), 1),
@@ -189,6 +199,16 @@ public sealed class SettingsStore
             settings.LastWatchedAt = settings.LastWatchedAt.ToUniversalTime();
         }
         settings.ClickThrough = false;
+        if (settings.LanRole is not ("client" or "host") || settings.LanAddress is not { Length: > 0 and <= 15 })
+        {
+            settings.LanRole = "local";
+            settings.LanAddress = "";
+        }
+        if (settings.ScreenMode is not ("auto" or "single" or "dual")) settings.ScreenMode = "single";
+        if (settings.GameScreen is not { Length: <= 512 }) settings.GameScreen = "";
+        if (settings.VideoScreen is not { Length: <= 512 }) settings.VideoScreen = "";
+        if (settings.ForwardSeconds is not (3 or 5 or 10 or 15 or 30)) settings.ForwardSeconds = 5;
+        if (settings.BackSeconds is not (3 or 5 or 10 or 15 or 30)) settings.BackSeconds = 5;
         settings.Volume = Clamp(settings.Volume, 0, 1, .6);
         settings.Rate = Clamp(settings.Rate, .25, 3, 1);
         settings.HoldRate = Clamp(settings.HoldRate, 1.25, 3, 2);

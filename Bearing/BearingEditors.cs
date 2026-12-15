@@ -57,13 +57,14 @@ internal sealed class BearingRoiEditor : BearingDialog
     internal BearingRoi Roi { get; private set; }
 
     internal BearingRoiEditor(Window owner, BearingRoi initial, RgbaSquare? frame, int videoWidth, int videoHeight,
-        Func<BearingRoi, Task<(RgbaSquare? Frame, int Width, int Height, FrameArea Area)>> captureZoom)
-        : base(owner, "校准视频小地图")
+        Func<BearingRoi, Task<(RgbaSquare? Frame, int Width, int Height, FrameArea Area)>> captureZoom, FrameArea? patch = null)
+        : base(owner, "对准攻略小地图")
     {
         Roi = initial;
         this.videoWidth = videoWidth;
         this.videoHeight = videoHeight;
         var aspect = videoWidth > 0 && videoHeight > 0 ? (double)videoWidth / videoHeight : 16d / 9;
+        if (patch.HasValue) { aspect = 1; displayArea = patch.Value; }
         var w = Math.Min(500, 296 * aspect);
         var h = w / aspect;
         preview = new Canvas { Width = w, Height = h, ClipToBounds = true, Background = Brushes.DimGray,
@@ -75,7 +76,7 @@ internal sealed class BearingRoiEditor : BearingDialog
         preview.Children.Add(image);
         preview.Children.Add(ring);
         preview.Children.Add(center);
-        ToolTipService.SetToolTip(preview, "单击或拖动圆心；滚轮改变半径");
+        ToolTipService.SetToolTip(preview, "拖动圆心，用滚轮调整圆环大小。");
         preview.MouseLeftButtonDown += (_, args) =>
         {
             MoveCenter(args.GetPosition(preview));
@@ -95,7 +96,7 @@ internal sealed class BearingRoiEditor : BearingDialog
             args.Handled = true;
         };
         Body.Children.Add(preview);
-        if (overview is not null)
+        if (overview is not null && patch is null)
         {
             var zoom = new Button { Content = "放大圆心", HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 7) };
             zoom.Click += async (_, _) =>
@@ -113,11 +114,11 @@ internal sealed class BearingRoiEditor : BearingDialog
                     if (!IsVisible) return;
                     if (closeup is not { } result || area == FrameArea.Entire || (width, height) != (videoWidth, videoHeight))
                     {
-                        Hint.Text = "无法读取圆心近景；可直接输入百分比。";
+                        Hint.Text = "无法放大圆心。可以直接输入百分比。";
                         return;
                     }
                     Display(ToImage(result), area, h, h);
-                    zoom.Content = "返回整帧";
+                    zoom.Content = "查看全图";
                 }
                 finally { zoom.IsEnabled = true; }
             };
@@ -128,8 +129,10 @@ internal sealed class BearingRoiEditor : BearingDialog
         AddField(fields, "圆心 Y (%)", centerY);
         AddField(fields, "半径 / 宽度 (%)", radius);
         Body.Children.Add(fields);
-        help = frame is null ? "没有可读的视频预览。可输入百分比；播放视频并启用一个标记后可查看视频像素。" :
-            "对准小地图真实圆心；滚轮调半径，Ctrl + 滚轮微调。预览为低分辨率视频像素。";
+        help = frame is null ? "没有预览，可以直接输入百分比。要查看画面，请播放攻略，开启角色朝向或镜头朝向后再试。" :
+            "拖动圆心对准小地图中心，用滚轮调整圆环大小。按住 Ctrl 滚动可微调。";
+        if (patch != null)
+            help = "拖动圆心，用滚轮调整圆环大小。保存后先试用新布局，确认对齐后再选「为本攻略记住」。";
         Hint.Text = help;
         AddButtons(Commit);
         WriteFields();
@@ -191,7 +194,7 @@ internal sealed class BearingRoiEditor : BearingDialog
 
     private bool Commit()
     {
-        if (!TryFields(out var next)) { Hint.Text = "圆心坐标需在 0–100% 之间，半径需为视频宽度的 1–50%。"; return false; }
+        if (!TryFields(out var next)) { Hint.Text = "圆心坐标要大于 0% 且小于 100%，半径为视频宽度的 1%–50%。"; return false; }
         if (videoWidth >= 64 && videoHeight >= 64 && FrameArea.Around(next, videoWidth, videoHeight, view: false) is null)
         { Hint.Text = "圆心离画面边缘太近，无法取样。"; return false; }
         Roi = next;
