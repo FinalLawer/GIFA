@@ -22,7 +22,7 @@ internal sealed class BearingSettingsPanel : StackPanel
     private readonly BearingLayer layer;
     private readonly AppSettings settings;
     private readonly BearingPreferences preferences;
-    private readonly CheckBox arrow, view;
+    private readonly CheckBox arrow, view, position;
     private readonly ComboBox presets = new()
     {
         Width = 248, MinHeight = 31, DisplayMemberPath = nameof(BearingPreset.Name), SelectedValuePath = nameof(BearingPreset.Id)
@@ -111,7 +111,21 @@ internal sealed class BearingSettingsPanel : StackPanel
         Children.Add(markerHeading);
         Children.Add(SettingsRows.SwitchRow("显示方位箭头", SettingsRows.Text("显示角色的行进方向，关掉时停止识别角色箭头。", muted: true, size: 12), out var arrowSwitch));
         Children.Add(SettingsRows.SwitchRow("显示镜头朝向绿弧", SettingsRows.Text("从视频小地图识别镜头朝向，关掉时停止扇形扫描。", muted: true, size: 12), out var viewSwitch));
-        (arrow, view) = (arrowSwitch, viewSwitch);
+        Children.Add(SettingsRows.SwitchRow("显示博主位置（实验）", SettingsRows.Text(
+            "先摆放并锁定圆环，贴合游戏小地图。播放时在本机截取圆心附近的方形区域，暂停时隐藏黄点。两图须北朝上、缩放相近。", muted: true, size: 12), out var positionSwitch));
+        var diagnostic = SettingsRows.Text(string.Empty, muted: true, size: 12);
+        diagnostic.Margin = new Thickness(0, 3, 0, 6);
+        Children.Add(diagnostic);
+        var refreshStatus = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        void ShowStatus() => diagnostic.Text = $"定位状态（{preferences.Active.Name}）：{layer.PositionStatus}";
+        refreshStatus.Tick += (_, _) => ShowStatus();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) { ShowStatus(); refreshStatus.Start(); }
+            else refreshStatus.Stop();
+        };
+        (arrow, view, position) = (arrowSwitch, viewSwitch, positionSwitch);
+        position.Click += (_, _) => ChangeOptions();
         arrow.Click += (_, _) => ChangeOptions();
         view.Click += (_, _) => ChangeOptions();
 
@@ -154,6 +168,7 @@ internal sealed class BearingSettingsPanel : StackPanel
     {
         settings.EnableBearing = arrow.IsChecked == true;
         settings.EnableViewBearing = view.IsChecked == true;
+        settings.EnableMapPosition = position.IsChecked == true;
         layer.OptionsChanged();
     }
 
@@ -162,6 +177,7 @@ internal sealed class BearingSettingsPanel : StackPanel
         refreshing = true;
         arrow.IsChecked = settings.EnableBearing;
         view.IsChecked = settings.EnableViewBearing;
+        position.IsChecked = settings.EnableMapPosition;
         size.Value = preferences.Placement.Radius;
         ShowSize(preferences.Placement.Radius);
         refreshing = false;
@@ -296,9 +312,9 @@ internal sealed class BearingSettingsPanel : StackPanel
     private async Task ExportCropAsync()
     {
         if (editing || exporting || Window.GetWindow(this) is not { } owner) return;
-        if (!settings.EnableBearing && !settings.EnableViewBearing)
+        if (!settings.EnableBearing && !settings.EnableViewBearing && !settings.EnableMapPosition)
         {
-            detail.Text = "请先开启方位箭头或镜头朝向绿弧，再抓取视频小地图。";
+            detail.Text = "请先开启任一标记，再抓取视频小地图。";
             return;
         }
         exporting = true;

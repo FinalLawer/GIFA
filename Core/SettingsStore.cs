@@ -108,6 +108,7 @@ public sealed class SettingsStore
         EnableDanmaku = Boolean(root, nameof(AppSettings.EnableDanmaku)),
         EnableSubtitle = Boolean(root, nameof(AppSettings.EnableSubtitle)),
         EnableBearing = Boolean(root, nameof(AppSettings.EnableBearing)),
+        EnableMapPosition = Boolean(root, nameof(AppSettings.EnableMapPosition)),
         EnableViewBearing = Boolean(root, nameof(AppSettings.EnableViewBearing)),
         EnableGamepad = Boolean(root, nameof(AppSettings.EnableGamepad)),
         DanmakuOpacity = Number(root, nameof(AppSettings.DanmakuOpacity), .8),

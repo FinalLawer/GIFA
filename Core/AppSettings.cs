@@ -34,6 +34,7 @@ public sealed class AppSettings
     public bool EnableDanmaku { get; set; }
     public bool EnableSubtitle { get; set; }
     public bool EnableBearing { get; set; }
+    public bool EnableMapPosition { get; set; }
     public bool EnableViewBearing { get; set; }
     public bool EnableGamepad { get; set; }
     internal const double MinimumDanmakuSpeed = .5;
