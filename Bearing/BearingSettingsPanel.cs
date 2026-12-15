@@ -46,9 +46,9 @@ internal sealed class BearingSettingsPanel : StackPanel
     };
     private readonly TextBlock sizeValue = SettingsRows.Text(string.Empty, muted: true, size: 12);
     private readonly WrapPanel nameForm = new() { Visibility = Visibility.Collapsed };
-    private readonly Button autoVideo, autoGame;
+    private readonly Button autoVideo, autoGame, compatibleGame;
     private CancellationTokenSource? pendingGame;
-    private readonly TextBlock gameHint = SettingsRows.Text("点击后 10 秒内切回原神。只读取一次左上角画面，不保存截图。", muted: true, size: 12);
+    private readonly TextBlock gameHint = SettingsRows.Text("10 秒内切回原神。默认取一帧原神窗口，仅分析左上角，不保存。", muted: true, size: 12);
     private readonly Button add, rename, calibrate, remove, makeDefault, submitName, cancelName, recenter, dump, openDump, place;
     private NameMode nameMode;
     private string? namePresetId, exportFolder;
@@ -161,9 +161,12 @@ internal sealed class BearingSettingsPanel : StackPanel
         placementControls.Children.Add(SettingsRows.Row("标记大小", sizeControl));
         place = Button("摆放方位标记 ›", Place, small: false);
         AutomationProperties.SetName(place, "摆放方位标记");
-        autoGame = Button("自动对齐游戏", () => _ = AutoGameAsync(), small: false);
+        autoGame = Button("自动对齐游戏", () => _ = AutoGameAsync(false), small: false);
+        compatibleGame = Button("兼容取样", () => _ = AutoGameAsync(true), style: "QuietButton", small: false);
+        compatibleGame.ToolTip = "窗口捕获不受支持时使用。请移开左上角悬浮窗，再切回原神。";
         var placement = new WrapPanel();
         AddToRow(placement, autoGame);
+        AddToRow(placement, compatibleGame);
         AddToRow(placement, place);
         placementControls.Children.Add(placement);
         placementControls.Children.Add(gameHint);
@@ -220,6 +223,7 @@ internal sealed class BearingSettingsPanel : StackPanel
         autoVideo.IsEnabled = !busy && preferences.CanCreate;
         autoVideo.ToolTip = preferences.CanCreate ? "播放时对比多帧，暂停时检查当前画面。确认后另存为新布局。" : "布局数量已达上限，请先移除不用的自定义布局。";
         autoGame.IsEnabled = !busy || pendingGame != null;
+        compatibleGame.IsEnabled = !busy;
         makeDefault.Content = isDefault ? "启动默认布局" : "设为启动默认";
         makeDefault.IsEnabled = !busy && !isDefault;
         calibrate.IsEnabled = rename.IsEnabled = remove.IsEnabled = !busy && !preset.BuiltIn;
@@ -311,7 +315,7 @@ internal sealed class BearingSettingsPanel : StackPanel
         finally { editing = false; RefreshAvailability(); }
     }
 
-    private async Task AutoGameAsync()
+    private async Task AutoGameAsync(bool compatibility)
     {
         if (pendingGame != null) { pendingGame.Cancel(); return; }
         if (editing || exporting || layer.IsPlacingMarker || Window.GetWindow(this) is not { } owner) return;
@@ -323,13 +327,29 @@ internal sealed class BearingSettingsPanel : StackPanel
         RefreshAvailability();
         try
         {
-            var point = await layer.FindGameMapAsync(seconds => gameHint.Text = $"请切到原神探索画面，剩余 {seconds} 秒。仅取一次左上角画面。", cancel.Token);
+            var mode = compatibility ? "兼容取样" : "窗口取样";
+            var point = await layer.FindGameMapAsync(seconds => gameHint.Text = seconds > 0
+                ? $"{mode} · 请切到原神探索画面，剩余 {seconds} 秒。"
+                : $"{mode} · 正在对齐，请保持窗口不动。", compatibility, cancel.Token);
             if (!IsVisible || !owner.IsVisible || cancel.IsCancellationRequested) return;
             gameHint.Text = "请点「锁定位置」或「取消」，也可点击圆环后按 Enter 或 Esc。";
-            layer.PlaceMarker(owner, () => { gameHint.Text = "再次标定时请在 10 秒内切回原神。仅取一次左上角画面。"; Refresh(); }, point);
+            layer.PlaceMarker(owner, () => { gameHint.Text = "再次标定时请在 10 秒内切回原神。画面不保存。"; Refresh(); }, point);
         }
         catch (OperationCanceledException) { gameHint.Text = "已取消，保留原标记位置。"; }
-        catch (InvalidOperationException error) { gameHint.Text = error.Message; }
+        catch (Exception error) when (error is InvalidOperationException or UnauthorizedAccessException or
+            System.Runtime.InteropServices.ExternalException or TimeoutException or NotSupportedException)
+        {
+            if (!IsVisible || !owner.IsVisible || cancel.IsCancellationRequested) return;
+            var reason = error switch
+            {
+                UnauthorizedAccessException or { HResult: unchecked((int)0x80070005) } => "没有读取游戏窗口的权限。请检查 Windows 屏幕捕获权限，或手动摆放。",
+                TimeoutException => "取样超时。请保持探索画面可见，或试用兼容取样。",
+                InvalidOperationException => error.Message,
+                _ => "当前系统无法捕获游戏窗口。可试用兼容取样或手动摆放。"
+            };
+            gameHint.Text = (compatibility ? "兼容取样" : "窗口取样") + " · " + reason;
+            layer.ReportAlignmentError(gameHint.Text);
+        }
         finally
         {
             pendingGame = null;

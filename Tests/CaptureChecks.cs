@@ -43,6 +43,23 @@ internal static class CaptureChecks
         GameMapCapture.ConvertBgrx(pixels);
         if (!pixels.AsSpan().SequenceEqual(new byte[] { 30, 201, 232, 255, 93, 40, 17, 255 }))
             throw new InvalidOperationException("Incorrect RGBA order or alpha");
-        Reject(() => GameMapCapture.ConvertBgrx(new byte[] { 0, 0, 0, 255 }), "black capture");
+        try
+        {
+            GameMapCapture.ConvertBgrx(new byte[] { 0, 0, 0, 255 });
+            throw new Exception("Black frame accepted");
+        }
+        catch (InvalidOperationException e) when (e.Message.Contains("黑帧")) { }
+        foreach (bool compatibility in new[] { false, true })
+        {
+            try
+            {
+                GameMapCapture.CaptureAsync(target,display,compatibility,new System.Threading.CancellationToken(true))
+                    .GetAwaiter().GetResult();
+                throw new Exception("Cancelled capture succeeded");
+            }
+            catch (OperationCanceledException) { }
+            Reject(() => GameMapCapture.CaptureAsync(target with { Window = 0 },display,compatibility,default)
+                .GetAwaiter().GetResult(), "unconfirmed window");
+        }
     }
 }

@@ -8,7 +8,7 @@ namespace Gifa.Bearing;
 
 internal static class GameMapCapture
 {
-    private const string Unavailable = "无法读取游戏小地图，请试用无边框窗口或手动标定。";
+    private const string Unavailable = "兼容取样无法读取游戏窗口。请试用无边框窗口或手动摆放。";
     private const string Changed = "取样时游戏窗口或显示器发生变化，请保持窗口不动后重试。";
 
     internal readonly record struct Target(nint Window, uint Process, Rectangle Client, Rectangle Display)
@@ -32,13 +32,33 @@ internal static class GameMapCapture
         }
     }
 
-    internal static (RgbaSquare Frame, int Left, int Top, int Size, Target Snapshot) Capture(Rectangle? expectedScreen, nint expectedWindow)
+    internal static Target Snapshot(nint expectedWindow)
+    {
+        var target = CurrentGame();
+        if (target.Window != expectedWindow) throw new InvalidOperationException(Changed);
+        return target;
+    }
+
+    internal static async Task<RgbaSquare> CaptureAsync(Target target, Rectangle? expectedScreen,
+        bool compatibility, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var area = target.Area(expectedScreen);
+        ConfirmCurrent(target);
+        // A failed capture never initiates a second capture or silently changes the source.
+        var frame = compatibility ? ReadClient(target, area) :
+            await WindowMapCapture.CaptureAsync(target, area.Width, token);
+        token.ThrowIfCancellationRequested();
+        ConfirmCurrent(target);
+        if (frame.Edge != area.Width || frame.Pixels.Length != area.Width * area.Width * 4)
+            throw new InvalidOperationException(Changed);
+        return frame;
+    }
+
+    private static RgbaSquare ReadClient(Target target, Rectangle area)
     {
         try
         {
-            var target = CurrentGame();
-            if (target.Window != expectedWindow) throw new InvalidOperationException(Changed);
-            var area = target.Area(expectedScreen);
             int size = area.Width;
             using var bitmap = new Bitmap(size, size, PixelFormat.Format32bppRgb);
             using (var graphics = Graphics.FromImage(bitmap))
@@ -65,7 +85,7 @@ internal static class GameMapCapture
                 }
                 finally { graphics.ReleaseHdc(destination); }
             }
-            return (ReadPixels(bitmap), area.Left, area.Top, size, target);
+            return ReadPixels(bitmap);
         }
         catch (Exception error) when (error is ExternalException or ArgumentException or OutOfMemoryException)
         {
@@ -117,7 +137,7 @@ internal static class GameMapCapture
     internal static void RequireUncovered(Rectangle area, Rectangle other)
     {
         if (other.Width > 0 && other.Height > 0 && area.IntersectsWith(other))
-            throw new InvalidOperationException("游戏左上角被遮挡，请移开悬浮窗后重试。");
+            throw new InvalidOperationException("兼容取样区与其他窗口重叠。请移开悬浮窗，或用「自动对齐游戏」。");
     }
 
     private static bool Cloaked(nint window) =>
@@ -147,7 +167,7 @@ internal static class GameMapCapture
             pixels[i + 3] = 255;
             visible |= (pixels[i] | pixels[i + 1] | pixels[i + 2]) > 7;
         }
-        if (!visible) throw new InvalidOperationException(Unavailable);
+        if (!visible) throw new InvalidOperationException("游戏窗口返回黑帧。请切换到无边框窗口后重试，或手动摆放。");
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -164,7 +184,6 @@ internal static class GameMapCapture
     [DllImport("user32")] private static extern nint GetDCEx(nint window, nint region, uint flags);
     [DllImport("user32")] private static extern nint WindowFromDC(nint dc);
     [DllImport("user32")] private static extern int ReleaseDC(nint window, nint dc);
-    [DllImport("gdi32")]
-    private static extern bool BitBlt(nint destination, int x, int y, int width, int height,
+    [DllImport("gdi32")] private static extern bool BitBlt(nint destination, int x, int y, int width, int height,
         nint source, int sourceX, int sourceY, uint operation);
 }

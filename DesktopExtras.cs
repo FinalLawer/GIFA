@@ -23,6 +23,12 @@ internal sealed partial class DesktopSession
         {
             bearings = new BearingLayer(directory, Settings, SaveSoon, Status);
             bearings.LayoutChanged += SyncPlayerLayouts;
+            bearings.AlignmentFailed += message =>
+            {
+                if (disposed || exiting || tray is not { Visible: true }) return;
+                try { tray.ShowBalloonTip(5000, "GIFA · 未对齐游戏小地图", message, System.Windows.Forms.ToolTipIcon.Info); }
+                catch (System.ComponentModel.Win32Exception) { /* The launcher still displays the result. */ }
+            };
         }
         gamepads ??= new GamepadLayer(directory, Settings, SaveSoon, Status, (action, phase) => _ = RunActionAsync(action, phase, gamepad: true))
         {

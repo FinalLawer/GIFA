@@ -30,7 +30,7 @@ internal static class CalibrationChecks
         Check(circle.Placement(-1920, 10, 400) == new MarkerPlacement(-1752, 170, 100), "negative monitor mapping");
         var roi = circle.Roi(400, 1600, 800);
         Check(roi == new BearingRoi(.105, .2, .0625), "video coordinates");
-        foreach (int side in new[] { 160, 256, 410, 820 })
+        foreach (int side in new[] { 160, 256, 410, 547, 820 })
         {
             var bytes = new byte[side * side * 4];
             for (int y = 0; y < side; y++)

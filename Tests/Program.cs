@@ -19,6 +19,12 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args.Contains("--window-capture"))
+        {
+            Tests.WindowCaptureChecks.RunAsync().GetAwaiter().GetResult();
+            Console.WriteLine("PASS window capture");
+            return;
+        }
         CalibrationChecks.Run();
         var temp = Directory.CreateTempSubdirectory("dual-check-").FullName;
         var a = new DisplayTarget("A", "main", new Rectangle(0, 0, 2560, 1440), true);

@@ -55,7 +55,13 @@ internal sealed partial class BearingLayer
 
     internal static bool MatchesScreen(DisplayTarget? target, DisplayTarget[] screens, string mode) =>
         target == null ? mode != "dual" : screens.Any(s => s.Id == target.Id && s.Bounds == target.Bounds);
-    internal async Task<MarkerPlacement> FindGameMapAsync(Action<int> countdown, CancellationToken token)
+    internal event Action<string>? AlignmentFailed;
+    internal void ReportAlignmentError(string message)
+    {
+        if (!disposed) AlignmentFailed?.Invoke(message);
+    }
+
+    internal async Task<MarkerPlacement> FindGameMapAsync(Action<int> countdown, bool compatibility, CancellationToken token)
     {
         if (LanHost) throw new InvalidOperationException("请在游戏端对齐小地图。");
         if (disposed || samplingGame || IsPlacingMarker) throw new InvalidOperationException("请先结束当前标定。");
@@ -79,14 +85,17 @@ internal sealed partial class BearingLayer
                 var target = gameScreen;
                 if (!MatchesScreen(target, DisplayTarget.Connected(), settings.ScreenMode))
                     throw new InvalidOperationException("指定的游戏屏不可用，请重新选择显示器或切换到单屏模式。");
-                var (frame, left, top, size, snapshot) = GameMapCapture.Capture(target?.Bounds, handle);
+                var snapshot = GameMapCapture.Snapshot(handle);
+                var area = snapshot.Area(target?.Bounds);
+                countdown(0);
+                var frame = await GameMapCapture.CaptureAsync(snapshot, target?.Bounds, compatibility, token);
                 var result = await Task.Run(() => MapLocator.Locate(frame), token);
                 token.ThrowIfCancellationRequested();
                 GameMapCapture.ConfirmCurrent(snapshot);
                 if (disposed || LanHost || gameScreen != target || !MatchesScreen(target, DisplayTarget.Connected(), settings.ScreenMode) || !GameForeground.IsActive(handle))
                     throw new InvalidOperationException("前台或屏幕已变化，请重新标定。");
-                if (result is { } map && map.Placement(left, top, size) is { Valid: true } placement) return placement;
-                throw new InvalidOperationException("没找到清晰的小地图。请回到探索画面重试，或手动摆放。");
+                if (result is { } map && map.Placement(area.Left, area.Top, area.Width) is { Valid: true } placement) return placement;
+                throw new InvalidOperationException("已取得画面，未识别到小地图。请在探索画面露出圆形小地图和青色箭头后重试。");
             }
             throw new InvalidOperationException("未在 10 秒内切到原神，已取消取样。");
         }
