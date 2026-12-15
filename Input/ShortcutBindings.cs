@@ -6,7 +6,7 @@ namespace Gifa.Input;
 public enum PlayerAction
 {
     TogglePlay, SeekBack, SeekForward, PreviousPart, NextPart, ToggleVisible,
-    TogglePassThrough, ToggleOpacity, ToggleImmersion, CycleRate, HoldRate
+    TogglePassThrough, ToggleOpacity, ToggleImmersion, CycleRate, HoldRate, ToggleDualScreen, ToggleBearing
 }
 
 public enum InputPhase { Pressed, Released }
@@ -55,7 +55,8 @@ internal readonly record struct ShortcutPattern(
 internal readonly record struct ParsedShortcut(PlayerAction Action, string Name, ShortcutPattern Pattern)
 {
     public string ActionId => Action.ToString();
-    public bool IsRegistered => Pattern.Device == ShortcutDevice.Keyboard &&
+    public bool GameOnly { get; init; }
+    public bool IsRegistered => !GameOnly && Pattern.Device == ShortcutDevice.Keyboard &&
         Pattern.Modifiers != ShortcutModifiers.None &&
         ShortcutKeys.ModifierOf(Pattern.Code) == ShortcutModifiers.None &&
         Action is not (PlayerAction.HoldRate or PlayerAction.CycleRate);
@@ -145,7 +146,16 @@ internal static class ShortcutBindingParser
             _ => ""
         }, StringComparer.Ordinal));
 
-    public static PreparedShortcuts Prepare(IReadOnlyDictionary<string, string> overrides)
+    internal static Dictionary<string, string> GamePreset(IReadOnlyDictionary<string, string> current) =>
+        new(current, StringComparer.Ordinal)
+        {
+            [nameof(PlayerAction.TogglePlay)] = "Mouse4",
+            [nameof(PlayerAction.SeekBack)] = "Left",
+            [nameof(PlayerAction.SeekForward)] = "Right",
+            [nameof(PlayerAction.HoldRate)] = "Mouse5"
+        };
+
+    public static PreparedShortcuts Prepare(IReadOnlyDictionary<string, string> overrides, bool gameOnly = false)
     {
         ArgumentNullException.ThrowIfNull(overrides);
         var conflicts = new List<ShortcutBindingIssue>();
@@ -179,7 +189,7 @@ internal static class ShortcutBindingParser
                     "Use one supported key or side button, optionally with modifiers."));
                 continue;
             }
-            if (!occupied.TryAdd(parsed.Pattern, parsed))
+            if (!occupied.TryAdd(parsed.Pattern, parsed with { GameOnly = gameOnly }))
             {
                 var other = occupied[parsed.Pattern].ActionId;
                 conflicts.Add(new(actionId, parsed.Name, ShortcutBindingIssueKind.DuplicateAccelerator,

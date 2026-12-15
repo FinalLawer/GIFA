@@ -27,14 +27,16 @@ internal sealed class PlaybackChrome : IDisposable
     private static readonly FontFamily Font = new("Microsoft YaHei UI, Microsoft YaHei, Segoe UI");
     private readonly NativeVideoWindow window;
     private readonly ResourceDictionary theme;
-    private readonly ChromeSurface topHost, footerHost, stageHost;
-    private readonly Grid topRoot, footerRoot, stageRoot, title, footer;
+    private readonly ChromeSurface topHost, footerHost, stageHost, feedbackHost;
+    private readonly TextBlock feedback;
+    private long feedbackUntil;
+    private readonly Grid topRoot, footerRoot, stageRoot, title, footer, grip;
     private readonly StackPanel tools, stageActions;
     private readonly Border titleCell, address, videoGlyph, toolSeparator, footerFrame, footerLine;
     private readonly TextBlock brandName, titleText, time, stageMessage, stageHint, urlHint;
     private readonly TextBox edit;
     private readonly ComboBox parts, layouts;
-    private readonly Button link, settings, minimize, close, load, play, rate, mute, retry, openBrowser;
+    private readonly Button link, settings, minimize, close, load, play, rate, mute, retry, openBrowser, exitDual;
     private readonly PlaybackSeekBar seek = new();
     private readonly Dictionary<int, ComboBoxItem> partItems = new();
     private bool stageVisible = true;
@@ -49,8 +51,9 @@ internal sealed class PlaybackChrome : IDisposable
     internal event Action<int>? PartRequested;
     internal event Action<double>? SeekRequested, JumpRequested;
     internal event Action? SeekUnavailable;
+    internal event Action? ExitDualRequested;
     internal bool StageVisible => stageVisible && !window.Immersive;
-    internal bool IsEditing => window.Visible && !window.PassThrough && window.IsForeground &&
+    internal bool IsEditing => window.Visible && !window.DualScreen && !window.PassThrough && window.IsForeground &&
         (edit.IsKeyboardFocusWithin || parts.IsKeyboardFocusWithin || layouts.IsKeyboardFocusWithin ||
             parts.IsDropDownOpen || layouts.IsDropDownOpen);
 
@@ -111,7 +114,7 @@ internal sealed class PlaybackChrome : IDisposable
         Add(form, load, 1);
 
         footerRoot = Root(Base);
-        footer = Columns(GridLength.Auto, GridLength.Auto, new(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto);
+        footer = Columns(GridLength.Auto, GridLength.Auto, new(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto);
         footerFrame = new Border { Background = Bar, Child = footer, Margin = new(0, 1, 0, 0), Padding = new(8, 0, 14, 0) };
         footerRoot.Children.Add(footerFrame);
         footerLine = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Top, Background = Line, IsHitTestVisible = false };
@@ -134,7 +137,11 @@ internal sealed class PlaybackChrome : IDisposable
         Add(footer, seek, 2);
         Add(footer, rate, 3);
         Add(footer, mute, 4);
-        var grip = new Grid { Width = 14, Height = 14, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+        exitDual = CreateButton("btnExitDual", "返回普通浮窗", "ChromePrimary", "返回浮窗", () => ExitDualRequested?.Invoke());
+        exitDual.Margin = new(12, 0, 0, 0);
+        exitDual.Visibility = Visibility.Collapsed;
+        Add(footer, exitDual, 5);
+        grip = new Grid { Width = 14, Height = 14, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
         grip.Children.Add(new Path { Data = Geometry.Parse("M 4,10 L 10,4 M 7,14 L 14,7"), Stroke = ColorBrush(0xFFFFFF, 71), StrokeThickness = .9 });
         footerRoot.Children.Add(grip);
 
@@ -178,15 +185,22 @@ internal sealed class PlaybackChrome : IDisposable
             root.PreviewMouseMove += (_, _) => WakeFooter();
             root.PreviewGotKeyboardFocus += (_, args) => { if (!window.IsForeground) args.Handled = true; };
         }
-        ChromeSurface? createdTop = null, createdFooter = null;
+        feedback = Text("", 14, Foreground, new(12, 0, 12, 0));
+        feedback.FontWeight = FontWeights.SemiBold;
+        feedback.TextTrimming = TextTrimming.CharacterEllipsis;
+        var feedbackRoot = Root(Bar);
+        feedbackRoot.Children.Add(feedback);
+        ChromeSurface? createdTop = null, createdFooter = null, createdStage = null;
         try
         {
             topHost = createdTop = new(window, "GIFA playback toolbar", topRoot, Bar.Color, WindowMessage);
             footerHost = createdFooter = new(window, "GIFA playback controls", footerRoot, Base.Color, WindowMessage);
-            stageHost = new(window, "GIFA playback status", stageRoot, Color.FromRgb(10, 11, 15), WindowMessage);
+            stageHost = createdStage = new(window, "GIFA playback status", stageRoot, Color.FromRgb(10, 11, 15), WindowMessage);
+            feedbackHost = new(window, "GIFA playback feedback", feedbackRoot, Bar.Color, WindowMessage);
         }
         catch
         {
+            createdStage?.Dispose();
             createdFooter?.Dispose();
             createdTop?.Dispose();
             throw;
@@ -195,9 +209,13 @@ internal sealed class PlaybackChrome : IDisposable
 
     internal void Layout(PlaybackRects rects, bool allowStatusCover = true)
     {
-        var width = rects.Top.Width / rects.PixelsPerDip;
+        var dual = window.DualScreen;
+        var width = rects.Bottom.Width / rects.PixelsPerDip;
         var compact = width <= 458;
-        var tight = width <= 328;
+        var tight = width <= (dual ? 430 : 328);
+        exitDual.Visibility = dual ? Visibility.Visible : Visibility.Collapsed;
+        grip.Visibility = dual ? Visibility.Collapsed : Visibility.Visible;
+        rate.Visibility = mute.Visibility = dual && width < 300 ? Visibility.Collapsed : Visibility.Visible;
         brandName.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         layouts.Visibility = !compact && layouts.Items.Count >= 2 ? Visibility.Visible : Visibility.Collapsed;
         parts.MaxWidth = compact ? 96 : 150;
@@ -208,9 +226,36 @@ internal sealed class PlaybackChrome : IDisposable
         time.Margin = new(gap, 0, 0, 0);
         var visible = window.Visible && !window.Immersive;
         if (!visible || window.PassThrough) CloseTransientInputs();
-        topHost.Place(rects.Top, visible);
-        footerHost.Place(rects.Bottom, visible);
+        topHost.Place(rects.Top, visible && !dual);
         stageHost.Place(rects.Stage, visible && stageVisible && allowStatusCover);
+        footerHost.Place(rects.Bottom, visible && (!dual || footerShown), raise: dual);
+        PlaceFeedback(rects);
+    }
+
+    internal void ShowFeedback(string text)
+    {
+        if (!window.Visible) return;
+        feedback.Text = text;
+        feedbackUntil = Environment.TickCount64 + 1500;
+        PlaceFeedback(window.ChromeBounds);
+    }
+
+    private void PlaceFeedback(PlaybackRects rects)
+    {
+        if (feedbackUntil == 0) return;
+        if (!window.Visible || Environment.TickCount64 >= feedbackUntil)
+        {
+            feedbackUntil = 0;
+            feedbackHost.Place(PixelRect.Empty, false);
+            return;
+        }
+        feedback.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var scale = rects.PixelsPerDip;
+        var inset = (int)Math.Round(16 * scale);
+        var width = Math.Min(rects.Stage.Width - 2 * inset, (int)Math.Ceiling(feedback.DesiredSize.Width * scale) + 2);
+        var height = (int)Math.Round(34 * scale);
+        feedbackHost.Place(new(rects.Stage.Left + inset, rects.Stage.Top + inset, width, height),
+            rects.Stage.Height >= height + inset, raise: true);
     }
 
     internal void CloseTransientInputs()
@@ -396,18 +441,19 @@ internal sealed class PlaybackChrome : IDisposable
 
     internal void CheckIdle()
     {
+        if (feedbackUntil != 0 && Environment.TickCount64 >= feedbackUntil) PlaceFeedback(window.ChromeBounds);
         if (!window.Visible || window.Immersive) return;
         if (NativeVideoWindow.GetCursor(out var cursor) && cursor != lastCursor)
         {
             lastCursor = cursor;
             if (!window.PassThrough && window.CursorInside() && window.OwnsScreenPoint(cursor)) WakeFooter();
         }
-        if (!playing || seek.IsMouseCaptured || topRoot.IsMouseOver || IsEditing ||
+        if (!playing || seek.IsMouseCaptured || (window.DualScreen ? footerRoot.IsMouseOver : topRoot.IsMouseOver) || IsEditing ||
             window.IsForeground && footer.IsKeyboardFocusWithin) return;
         if (Environment.TickCount64 - lastUse >= 2600) SetFooter(false);
     }
 
-    private void WakeFooter()
+    internal void WakeFooter()
     {
         lastUse = Environment.TickCount64;
         SetFooter(true);
@@ -420,6 +466,7 @@ internal sealed class PlaybackChrome : IDisposable
         footerFrame.Opacity = show ? 1 : 0;
         footerFrame.IsHitTestVisible = show;
         footerLine.Opacity = show ? 1 : 0;
+        if (window.DualScreen) footerHost.Place(window.ChromeBounds.Bottom, show && window.Visible, raise: true);
     }
 
     private void Submit()
@@ -455,7 +502,7 @@ internal sealed class PlaybackChrome : IDisposable
         if (parts.IsDropDownOpen || layouts.IsDropDownOpen) return;
         if (args.Key == Key.Tab && (Keyboard.Modifiers & ~ModifierKeys.Shift) == 0)
         {
-            var order = new Control[] { layouts, parts, link, settings, minimize, close, edit, load, retry, openBrowser, play, seek, rate, mute }
+            var order = new Control[] { layouts, parts, link, settings, minimize, close, edit, load, retry, openBrowser, play, seek, rate, mute, exitDual }
                 .Where(element => element.IsVisible && element.IsEnabled && (footerShown || !footer.IsKeyboardFocusWithin)).ToArray();
             var index = Array.FindIndex(order, element => element.IsKeyboardFocusWithin);
             if (order.Length != 0)
@@ -486,7 +533,7 @@ internal sealed class PlaybackChrome : IDisposable
         if (message == 0x0084)
         {
             var point = NativeVideoWindow.ScreenPoint(lParam);
-            if (window.PassThrough || window.ResizeHit(point) != 1 || root == topRoot && In(title, point) && !In(tools, point))
+            if (root == feedback.Parent || window.PassThrough || window.ResizeHit(point) != 1 || root == topRoot && In(title, point) && !In(tools, point))
             {
                 handled = true;
                 return new(-1);
@@ -605,6 +652,7 @@ internal sealed class PlaybackChrome : IDisposable
     {
         CloseTransientInputs();
         stageHost.Dispose();
+        feedbackHost.Dispose();
         footerHost.Dispose();
         topHost.Dispose();
     }
@@ -633,12 +681,12 @@ internal sealed class PlaybackChrome : IDisposable
             catch { source.Dispose(); throw; }
         }
 
-        internal void Place(PixelRect next, bool show)
+        internal void Place(PixelRect next, bool show, bool raise = false)
         {
             show = show && next.Width > 0 && next.Height > 0;
-            if (shown == show && (!show || bounds == next)) return;
+            if (shown == show && (!show || bounds == next && !raise)) return;
             SetWindowPos(source.Handle, IntPtr.Zero, next.X, next.Y, next.Width, next.Height,
-                0x14u | (!show ? 0x0083u : shown ? 0 : 0x0040u));
+                (raise ? 0x10u : 0x14u) | (!show ? 0x0083u : shown ? 0 : 0x0040u));
             shown = show;
             bounds = next;
         }
