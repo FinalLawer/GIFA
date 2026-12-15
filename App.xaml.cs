@@ -23,10 +23,12 @@ public partial class App : Application
             target.Show();
             return;
         }
-        string? report = ReadArg(args.Args, "--verify");
+        var dualProbe = ReadArg(args.Args, "--verify-dual");
+        var lanProbe = ReadArg(args.Args, "--verify-lan");
+        string? report = lanProbe ?? dualProbe ?? ReadArg(args.Args, "--verify");
         try
         {
-            var folder = EnsureDirectory(ReadArg(args.Args, "--data-dir"), report is not null);
+            var folder = EnsureDirectory(report is null ? ReadArg(args.Args, "--data-dir") : null, report is not null);
             var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(folder.ToUpperInvariant())))[..20];
             instance = new Mutex(false, "Local\\GifaCSharp-" + key);
             try { ownsInstance = instance.WaitOne(args.Args.Contains("--elevated") ? 5000 : 0); }
@@ -36,10 +38,14 @@ public partial class App : Application
             session.ShowLauncher();
             if (report is not null)
             {
-                await DesktopProbe.RunAsync(session, report);
+                if (lanProbe != null) await LanProbe.RunAsync(this, session, report);
+                else if (dualProbe != null) await DesktopProbe.RunDualAsync(session, report);
+                else await DesktopProbe.RunAsync(session, report);
                 session.Exit();
                 return;
             }
+            session.RestoreLan();
+            if (session.Settings.LanRole == "client") return;
             if (ReadArg(args.Args, "--open") is { } video) await session.TryAsync(() => session.AddAsync(video, true));
             else if (session.Settings.ResumeOnLaunch && BiliAddress.NormalizeId(session.Settings.LastVideoId) is { } last)
                 await session.TryAsync(() => session.PlayAsync(new BiliVideo(last, Math.Max(1, session.Settings.LastPart))));
