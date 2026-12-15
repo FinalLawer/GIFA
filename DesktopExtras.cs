@@ -21,7 +21,9 @@ internal sealed partial class DesktopSession
         projections ??= new ProjectionLayer(Settings, SaveSoon, Status);
         if (bearings is null)
         {
-            bearings = new BearingLayer(directory, Settings, SaveSoon, Status);
+            var waitingForLan = LanHost || LanClient || Settings.LanRole != "local";
+            bearings = new BearingLayer(directory, Settings, SaveSoon, Status, restoringLan: waitingForLan);
+            if (LanHost || LanClient) bearings.SetLanMode(LanHost,LanClient);
             bearings.LayoutChanged += SyncPlayerLayouts;
             bearings.AlignmentFailed += message =>
             {
@@ -37,7 +39,6 @@ internal sealed partial class DesktopSession
         var update = updates = new UpdatePanel(Status);
         update.UpdateAvailableChanged += window.SetUpdateAvailable;
         window.Closed += (_, _) => { if (ReferenceEquals(updates, update)) { updates.Dispose(); updates = null; } };
-        bearings.SetLanMode(LanHost, LanClient);
         bearings.SetGameScreen(Layout.Game);
         window.BindProjectionSettings(projections.SettingsPanel());
         window.BindBearingSettings(bearings.SettingsPanel());

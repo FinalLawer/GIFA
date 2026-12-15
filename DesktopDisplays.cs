@@ -172,7 +172,7 @@ internal sealed partial class DesktopSession
         var active = player;
         var apply = active?.SetDualScreenAsync(plan.Video?.Bounds) ?? Task.CompletedTask;
         if (plan.Video != null && active is { DualScreen: false })
-            Layout = new(null, null, "全屏未能启动，已返回浮窗。请检查显示与布局。");
+            Layout = new(null, null, "全屏未能启动，已返回浮窗。请检查「屏幕与浮窗」。");
         bearings?.SetGameScreen(Layout.Game);
         launcher?.RefreshDisplays();
         launcher?.RefreshPlaybackActions();
@@ -184,10 +184,10 @@ internal sealed partial class DesktopSession
 
     internal void ToggleMarker()
     {
-        if (!Settings.EnableBearing && !Settings.EnableViewBearing)
+        if (!Settings.EnableBearing && !Settings.EnableViewBearing && bearings?.Following != true)
         {
-            Status("请在方位标定中开启箭头或绿弧。");
-            player?.ShowFeedback("请先开启箭头或绿弧");
+            Status("请在「小地图与跟跑」开启方向或位置标记。");
+            player?.ShowFeedback("请先开启方向或位置标记");
             return;
         }
         MarkerHidden = !MarkerHidden;

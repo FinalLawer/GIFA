@@ -12,10 +12,10 @@ function fixture() {
     const samples = [];
     const crops = [];
     const createElement = () => {
-        const attrs = new Set();
+        const attrs = new Set(), events=new Map();
         const item = {
             attrs, setAttribute: key => attrs.add(key), removeAttribute: key => attrs.delete(key),
-            addEventListener() {}, removeEventListener() {},
+            addEventListener(k,f) {events.set(k,f)}, removeEventListener(k) {events.delete(k)}, fire(type){events.get(type)?.({type})},
             getContext: () => ({
                 clearRect() {}, drawImage: (...args) => crops.push(args),
                 getImageData: () => ({ data: new Uint8Array(8 * 8 * 4) })
@@ -48,7 +48,7 @@ function fixture() {
         setInterval(callback) { tick = callback; }
     });
     return {
-        samples, crops, location, command: window.__gifaPlayback, get video() { return active; },
+        samples, crops, location, tick, command: window.__gifaPlayback, get video() { return active; },
         get css() { return document.getElementById('gifa-native-style').textContent; },
         replace() { active = makeVideo(); tick(); },
         nextPart() { active = makeVideo(); location.search = '?p=2'; tick(); }
@@ -143,4 +143,59 @@ test('calibration reads a timestamped square even while paused, rejects stale me
     f.video.seeking=false;
     f.nextPart();
     assert.equal(f.command('mapSample',request),null);
+});
+
+test('follow captures paused media and only accepts a matching single-use rewind', () => {
+    const f=fixture();
+    f.command('pause');
+    const args={url:f.location.href,width:1280,height:720,area:{x:-.01,y:0,width:.25,height:.4,edge:160}};
+    const frame=f.command('followFrame',args);
+    assert.equal(frame.time,42);
+    assert.equal(frame.baseline,null);
+    const both=f.command('followFrame',{...args,reference:{x:0,y:0,width:.25,height:.5,edge:160}});
+    assert.ok(both.baseline && both.pixels);
+    assert.deepEqual(f.crops.at(-1).slice(1),[0,0,320,360,0,0,160,160]);
+    assert.equal(both.revision,frame.revision);
+    const offer={url:args.url,stamp:frame.revision,time:21,deadline:Date.now()+3000};
+    assert.equal(f.command('followReady',offer),true);
+    assert.equal(f.command('followBack',{...offer,time:45}),false);
+    assert.equal(f.command('followBack',{...offer,deadline:0}),false);
+    assert.equal(f.video.currentTime,42);
+    assert.equal(f.command('followBack',offer),true);
+    assert.equal(f.video.currentTime,21);
+    assert.equal(f.command('followReady',offer),false);
+    assert.equal(f.video.paused,true);
+    f.video.currentTime=42;
+    assert.equal(f.command('followBack',offer),false);
+    offer.stamp=f.command('followFrame',args).revision;
+    f.replace();
+    assert.equal(f.command('followBack',offer),false);
+    offer.stamp=f.command('followFrame',args).revision;
+    f.video.currentSrc='changed';
+    assert.equal(f.command('followBack',offer),false);
+    f.nextPart();
+    assert.equal(f.command('followFrame',args),null);
+    assert.equal(f.command('followBack',offer),false);
+    assert.equal(f.video.currentTime,42);
+});
+
+test('same element part transition requires metadata, in either event order', () => {
+    const f=fixture();
+    const frame=()=>f.command('followFrame',{url:f.location.href,width:1280,height:720,area:{edge:160}});
+    f.location.hash='#changed'; f.tick();
+    assert.ok(frame());
+    f.location.search='?p=2'; f.tick();
+    assert.equal(frame(),null);
+    f.video.fire('loadedmetadata');
+    assert.ok(frame());
+    f.location.search='?p=3';
+    f.video.fire('loadedmetadata');
+    f.tick();
+    const stamp=frame().revision;
+    const back=()=>f.command('followBack',{url:f.location.href,stamp,time:12,deadline:Date.now()+1500});
+    f.video.seekable={length:1,start:()=>14,end:()=>60};
+    assert.equal(back(),false);
+    f.video.seekable=null;
+    f.video.fire('seeking');
+    assert.equal(back(),false);
 });

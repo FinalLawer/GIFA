@@ -89,8 +89,13 @@ internal sealed class BearingPreferences
     internal MarkerPlacement Placement { get; set; } = MarkerPlacement.Default;
     private readonly Dictionary<string, ScreenAnchor> anchors = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> videos = new(StringComparer.Ordinal);
+    // Older versions remembered every calibration, including untested automatic crops.
+    private readonly HashSet<string> manualVideos = new(StringComparer.Ordinal);
     private DisplayTarget? screen;
     private MarkerPlacement single = MarkerPlacement.Default;
+
+    internal bool HasPlacement => screen is null ? single.X!=null && single.Y!=null : anchors.ContainsKey(screen.Id);
+    internal bool Remembered(string? id) => id!=null && manualVideos.Contains(id) && videos.GetValueOrDefault(id)==Active.Id;
 
     internal void SetScreen(DisplayTarget? next)
     {
@@ -124,13 +129,30 @@ internal sealed class BearingPreferences
         _ => null
     };
 
+    internal static BearingRoi? BuiltInRoi(string? layout) => BuiltIns.FirstOrDefault(item => item.Id == layout)?.Roi;
+
     internal bool SelectVideo(string id, long ownerId = 0, string? owner = null) =>
-        Select(videos.TryGetValue(id, out var preset) && Find(preset) != null ? preset : AuthorLayout(ownerId, owner) ?? DefaultId);
+        SelectGuide(id, AuthorLayout(ownerId, owner));
+
+    internal bool SelectGuide(string id, string? authorLayout)
+    {
+        if (videos.TryGetValue(id, out var preset) && (manualVideos.Contains(id) || authorLayout is null))
+            return Select(preset);
+        return Select(authorLayout ?? DefaultId);
+    }
+
     internal void Remember(string id)
     {
         if (id.Length is < 1 or > 32) return;
-        if (!videos.ContainsKey(id) && videos.Count >= 100) videos.Remove(videos.Keys.First());
+        if (!videos.ContainsKey(id) && videos.Count >= 100) Forget(videos.Keys.First());
         videos[id] = Active.Id;
+        manualVideos.Add(id);
+    }
+
+    private void Forget(string id)
+    {
+        videos.Remove(id);
+        manualVideos.Remove(id);
     }
 
     internal bool CanCreate => presets.Count < MaxPresets;
@@ -159,6 +181,8 @@ internal sealed class BearingPreferences
             if (stored.Videos != null)
                 foreach (var (key, id) in stored.Videos.Take(100))
                     if (key.Length is > 0 and <= 32 && Find(id) != null) videos[key] = id;
+            foreach (var key in stored.ManualVideos ?? [])
+                if (key != null && videos.ContainsKey(key)) manualVideos.Add(key);
         }
         catch (FileNotFoundException) { }
         catch (DirectoryNotFoundException) { }
@@ -173,7 +197,8 @@ internal sealed class BearingPreferences
         try
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                JsonSerializer.Serialize(stream, new Stored(1, DefaultId, presets.Where(item => !item.BuiltIn).ToArray(), screen is null ? Placement : single, anchors, videos), Json);
+                JsonSerializer.Serialize(stream, new Stored(1, DefaultId, presets.Where(item => !item.BuiltIn).ToArray(),
+                    screen is null ? Placement : single, anchors, videos, manualVideos.ToArray()), Json);
             File.Move(temporary, file, overwrite: true);
         }
         finally
@@ -194,7 +219,7 @@ internal sealed class BearingPreferences
     internal bool RemoveActive()
     {
         if (Active.BuiltIn) return false;
-        foreach (var key in videos.Where(pair => pair.Value == Active.Id).Select(pair => pair.Key).ToArray()) videos.Remove(key);
+        foreach (var key in videos.Where(pair => pair.Value == Active.Id).Select(pair => pair.Key).ToArray()) Forget(key);
         presets.Remove(Active);
         if (DefaultId == Active.Id) DefaultId = BuiltIns[0].Id;
         Active = Find(DefaultId) ?? BuiltIns[0];
@@ -239,5 +264,5 @@ internal sealed class BearingPreferences
     }
 
     private sealed record Stored(int Version, string? DefaultId, BearingPreset?[]? Layouts, MarkerPlacement Placement,
-        Dictionary<string, ScreenAnchor>? Anchors, Dictionary<string, string>? Videos);
+        Dictionary<string, ScreenAnchor>? Anchors, Dictionary<string, string>? Videos, string[]? ManualVideos);
 }

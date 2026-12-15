@@ -9,7 +9,7 @@ internal sealed record GamepadChoice(PlayerAction? Action, string Id, string Tit
 internal sealed class GamepadBindings
 {
     internal static readonly (string Id, string Title)[] Directions =
-        [("e", "东"), ("se", "东南"), ("s", "南"), ("sw", "西南"), ("w", "西"), ("nw", "西北"), ("n", "北"), ("ne", "东北")];
+        [("e", "右"), ("se", "右下"), ("s", "下"), ("sw", "左下"), ("w", "左"), ("nw", "左上"), ("n", "上"), ("ne", "右上")];
 
     internal static readonly GamepadChoice[] Choices =
     [

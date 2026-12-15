@@ -51,7 +51,11 @@ internal sealed partial class DesktopSession
     {
         if (!resumeLan || !Network.Ready || launcher == null) return;
         resumeLan = false;
-        if (!Network.Paired) { RememberRole("local", ""); return; }
+        if (!Network.Paired)
+        {
+            Status("上次的局域网配对不可用。请重新配对，或选择回到本机。");
+            return;
+        }
         var address = Settings.LanRole == "host" ? Settings.LanAddress : Network.SavedHost;
         StartLan(Settings.LanRole, address, "");
     }

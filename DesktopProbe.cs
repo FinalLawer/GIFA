@@ -77,6 +77,9 @@ internal static class DesktopProbe
         var paused = await layer.FindVideoMapAsync();
         if (paused == null || paused.Votes != 1 || layer.StillCurrent(live))
             throw new InvalidOperationException("暂停标定或旧提案失效检查失败");
+        var firstCrop = await layer.GuideMapAsync(player,player.Current!,default);
+        if (firstCrop?.Patch == null)
+            throw new InvalidOperationException($"影月月跟跑裁片不可用 frame={firstCrop!=null} layout={layer.ActiveLayoutId} map={live.Roi}");
         var same = player.Video;
         Task Observe(bool value) => session.ObserveGameAsync(() => Task.FromResult<bool?>(value));
         await Observe(true);
@@ -106,8 +109,16 @@ internal static class DesktopProbe
         if (player.Visible) throw new InvalidOperationException("播放状态隐藏失败");
         session.ShowPlayer();
         await WaitAsync(() => player.Visible && player.Video == same && player.Current is { Playing: true } state && state.Position > beforeHide + .45, () => "退出隐藏后恢复失败", 5);
+        await WaitAsync(()=>player.Current!.Position>firstCrop.Time+4,()=>"回退测试播放超时",8);
+        await player.CommandAsync("pause");
+        await WaitAsync(()=>player.Current is {Playing:false, Seeking:false},()=>"回退测试暂停失败",5);
+        var current=await layer.GuideMapAsync(player,player.Current!,default)
+            ?? throw new InvalidOperationException("回退测试视频未就绪");
+        await layer.VerifyFollowAsync(firstCrop,current);
+        await WaitAsync(()=>player.Current is {Playing:false, Seeking:false} landing &&
+            Math.Abs(landing.Position-firstCrop.Time)<.5,()=>"未回到确认的候选位置",8);
         await session.PlayAsync(new BiliVideo("BV1gNZMYREG8", 2));
-        await WaitAsync(() => player.Video?.Id == "BV1gNZMYREG8" && player.Current is { Ready: >= 2, Playing: true, Position: > 1 }, () => "穿山甲分 P 未就绪", 34);
+        await WaitAsync(()=>player.Video?.Id=="BV1gNZMYREG8" && player.Current is {Ready:>=2,Playing:true,Position:>1},()=>$"穿山甲分 P 未就绪，分集={player.Video?.Part} ready={player.Current?.Ready} playing={player.Current?.Playing} time={player.Current?.Position} error={player.Current?.Error}",40);
         if (layer.ActiveLayoutId != "pangolin") throw new InvalidOperationException("未切到穿山甲布局，请核对作者元数据");
         await player.CommandAsync("seek", 18);
         await WaitAsync(() => player.Current is { Seeking: false, Playing: true, Position: >= 17 and < 22 }, () => "穿山甲视频定位失败", 8);
@@ -115,11 +126,15 @@ internal static class DesktopProbe
         var second = await layer.FindVideoMapAsync();
         if (second == null || second.Votes < 2 || second.Roi.CenterX is < .115 or > .155 || second.Roi.CenterY is < .22 or > .29)
             throw new InvalidOperationException($"穿山甲多帧标定失败 {second?.Roi}");
+        var otherCrop=await layer.GuideMapAsync(player,player.Current!,default);
+        if (otherCrop?.Patch == null)
+            throw new InvalidOperationException($"穿山甲跟跑裁片不可用 frame={otherCrop!=null} layout={layer.ActiveLayoutId} map={second.Roi}");
         session.StopPlayer();
         using var output = new FileStream(report, FileMode.CreateNew, FileAccess.Write);
         await JsonSerializer.SerializeAsync(output, new
         {
             ok = true,
+            followCrops = 2, followReentry = true, confirmedRewind = true,
             pangolin = second.Roi,
             pangolinVotes = second.Votes,
             displays = session.Screens.Length,

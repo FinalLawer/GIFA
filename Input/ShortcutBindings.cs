@@ -6,7 +6,7 @@ namespace Gifa.Input;
 public enum PlayerAction
 {
     TogglePlay, SeekBack, SeekForward, PreviousPart, NextPart, ToggleVisible,
-    TogglePassThrough, ToggleOpacity, ToggleImmersion, CycleRate, HoldRate, ToggleDualScreen, ToggleBearing
+    TogglePassThrough, ToggleOpacity, ToggleImmersion, CycleRate, HoldRate, ToggleDualScreen, ToggleBearing, FindRewind, ConfirmRewind
 }
 
 public enum InputPhase { Pressed, Released }

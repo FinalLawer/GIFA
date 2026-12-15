@@ -89,7 +89,7 @@ public sealed class SettingsStore
         LastPageCount = Integer(root, nameof(AppSettings.LastPageCount)),
         LastWatchedAt = Date(root, nameof(AppSettings.LastWatchedAt)),
         LightTheme = Boolean(root, nameof(AppSettings.LightTheme)),
-        SidebarExpanded = Boolean(root, nameof(AppSettings.SidebarExpanded)),
+        SidebarExpanded = Boolean(root, nameof(AppSettings.SidebarExpanded), true),
         CloseAction = Text(root, nameof(AppSettings.CloseAction)) switch
         {
             nameof(LauncherCloseAction.HideToTray) => LauncherCloseAction.HideToTray,
@@ -109,6 +109,7 @@ public sealed class SettingsStore
         EnableSubtitle = Boolean(root, nameof(AppSettings.EnableSubtitle)),
         EnableBearing = Boolean(root, nameof(AppSettings.EnableBearing)),
         EnableViewBearing = Boolean(root, nameof(AppSettings.EnableViewBearing)),
+        EnableFollow = Boolean(root, nameof(AppSettings.EnableFollow)),
         LanRole = Text(root, nameof(AppSettings.LanRole)) ?? "local",
         LanAddress = Text(root, nameof(AppSettings.LanAddress)) ?? "",
         ScreenMode = Text(root, nameof(AppSettings.ScreenMode)) ?? "single",

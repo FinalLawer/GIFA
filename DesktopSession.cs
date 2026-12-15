@@ -315,6 +315,15 @@ internal sealed partial class DesktopSession : IDisposable
     {
         await TryAsync(async () =>
         {
+            if (action is PlayerAction.FindRewind or PlayerAction.ConfirmRewind)
+            {
+                if (phase == InputPhase.Pressed && !LanHost && !LanClient && bearings is { } follow && GameForeground.IsActive())
+                {
+                    if (action == PlayerAction.FindRewind) await follow.FindRewindAsync();
+                    else await follow.ConfirmRewindAsync(0);
+                }
+                return;
+            }
             if (LanClient) { RemoteAction(action, phase, gamepad); return; }
             if (LanHost && action == PlayerAction.ToggleDualScreen)
             {

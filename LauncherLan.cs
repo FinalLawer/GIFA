@@ -21,9 +21,11 @@ public partial class Launcher
                 link.Paired ? (link.SavedHost == "" ? "host" : "client") : "local";
             if (HostIp.Text.Length == 0) HostIp.Text = link.SavedHost;
         }
-        var mode = host.LanHost ? "播放端" : host.LanClient ? "游戏端" : "本机模式";
+        var pending = !host.LanHost && !host.LanClient && host.Settings.LanRole != "local";
+        var mode = pending ? "双机模式尚未恢复" : host.LanHost ? "播放端" : host.LanClient ? "游戏端" : "本机模式";
         NetworkState.Text = $"{mode}  ·  {link.Status}" + (host.LanAddress == "" ? "" : $"  {host.LanAddress}");
-        NetworkHelp.Text = host.DiscoveryFailed ? "自动发现不可用，请在游戏端输入地址。" :
+        NetworkHelp.Text = pending ? "本机跟跑已暂停。请检查连接或重新配对，也可以选择「回到本机」恢复本机设置。" :
+            host.DiscoveryFailed ? "自动发现不可用，请在游戏端输入地址。" :
             host.LanClient && host.LanSummary != "" ? host.LanSummary :
             "仅在可信的家庭网络启用。配对后下次启动自动连接，回到本机会停止联网并保留配对。";
         LocalOnly.IsEnabled = host.LanHost || host.LanClient || host.Settings.LanRole != "local";
@@ -48,7 +50,7 @@ public partial class Launcher
         ClientDetails.Visibility = role == "client" ? Visibility.Visible : Visibility.Collapsed;
         if (role == "host") LoadAdapters();
         else if (role == "client" && host.Network.SavedHost != "" && HostIp.Text.Length == 0) HostIp.Text = host.Network.SavedHost;
-        else if (role == "client" && IsVisible && HostIp.Text.Length == 0) FindHostClicked(this, args);
+        // Opening the settings pane only previews the role. Discovery starts on explicit search.
     }
 
     private void LoadAdapters()

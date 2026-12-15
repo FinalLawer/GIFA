@@ -96,7 +96,7 @@ internal static class WindowMapCapture
         }
     }
 
-    private static Rectangle Bounds(GameMapCapture.Target target)
+    internal static Rectangle Bounds(GameMapCapture.Target target)
     {
         const int extendedFrameBounds = 9;
         var origin = new Point();
@@ -119,7 +119,7 @@ internal static class WindowMapCapture
         return area;
     }
 
-    private static GraphicsCaptureItem CreateItem(nint window)
+    internal static GraphicsCaptureItem CreateItem(nint window)
     {
         using var factory = ActivationFactory.Get("Windows.Graphics.Capture.GraphicsCaptureItem",
             new Guid("3628e81b-3cac-4c60-b7f4-23ce0e0c3356")); // IGraphicsCaptureItemInterop
@@ -129,7 +129,7 @@ internal static class WindowMapCapture
         finally { Marshal.Release(item); }
     }
 
-    private static IDirect3DDevice WrapDevice(nint device)
+    internal static IDirect3DDevice WrapDevice(nint device)
     {
         var iid = new Guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c"); // IDXGIDevice
         Marshal.ThrowExceptionForHR(Marshal.QueryInterface(device, in iid, out var dxgi));
@@ -142,7 +142,7 @@ internal static class WindowMapCapture
         finally { Marshal.Release(dxgi); }
     }
 
-    private static byte[] ReadCrop(nint device, nint context, IDirect3DSurface surface, Rectangle crop, CancellationToken token)
+    internal static byte[] ReadCrop(nint device, nint context, IDirect3DSurface surface, Rectangle crop, CancellationToken token)
     {
         using var access = ((IWinRTObject)surface).NativeObject.As(
             new Guid("a9b3d012-3df2-4ee3-b8d1-8695f457d3c1")); // IDirect3DDxgiInterfaceAccess
@@ -220,7 +220,7 @@ internal static class WindowMapCapture
     private delegate void Unmap(nint context, nint resource, int index);
     private delegate void Flush(nint context);
 
-    [DllImport("d3d11")] private static extern int D3D11CreateDevice(nint adapter, int driver, nint software,
+    [DllImport("d3d11")] internal static extern int D3D11CreateDevice(nint adapter, int driver, nint software,
         int flags, nint levels, int count, int sdk, out nint device, out int featureLevel, out nint context);
     [DllImport("d3d11")] private static extern int CreateDirect3D11DeviceFromDXGIDevice(nint dxgi, out nint device);
     [DllImport("user32")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);

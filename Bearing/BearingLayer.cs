@@ -32,34 +32,54 @@ internal sealed partial class BearingLayer : IDisposable
     private (BearingReading? Arrow, BearingReading? View) remote;
     internal bool LanHost { get; private set; }
     internal bool LanClient { get; private set; }
+    private bool restoringLan;
+    internal bool FollowAvailable => !disposed && !restoringLan && !LanHost && !LanClient;
     private long nextScan, retryAfter, generation;
     private long arrowMissAt, viewMissAt;
     private bool eligible, scanning, arrowEnabled, viewEnabled, markerFailed, disposed;
     private string? readNotice;
 
-    internal BearingLayer(string dataFolder, AppSettings settings, Action save, Action<string> status)
+    internal BearingLayer(string dataFolder, AppSettings settings, Action save, Action<string> status, bool restoringLan = false)
     {
         this.settings = settings;
         this.save = save;
         this.status = status;
+        this.restoringLan = restoringLan;
         preferences = new BearingPreferences(dataFolder, status);
         scheduler.Tick += (_, _) => { scheduler.Stop(); ConsiderScan(); };
         release.Tick += (_, _) => { release.Stop(); CloseMarker(); };
         expiry.Tick += (_, _) => ExpireMissing();
+        ApplyFollowPreference();
     }
 
     internal FrameworkElement SettingsPanel() => new BearingSettingsPanel(this, settings, preferences);
     internal IReadOnlyList<(string Id, string Name)> LayoutOptions => preferences.Presets.Select(preset => (preset.Id, preset.Name)).ToArray();
     internal string ActiveLayoutId => preferences.Active.Id;
+    internal BearingRoi? BuiltInGuideRoi => BearingPreferences.BuiltInRoi(authorLayout);
+    internal string GuideLayoutLabel => preferences.Active.Name + (TryingLayout ? "（试用）" : preferences.Active.BuiltIn ? "（内置）" : "");
+    internal bool TryingLayout { get; private set; }
+    internal string? GuideId { get; private set; }
     internal event Action? LayoutChanged;
+
+    internal void SetFollowPreference(bool enabled)
+    {
+        if (!FollowAvailable || settings.EnableFollow == enabled) return;
+        settings.EnableFollow = enabled;
+        ApplyFollowPreference();
+        save();
+    }
+
+    private void ApplyFollowPreference() => EnableFollow(FollowAvailable && settings.EnableFollow);
 
     internal void SetLanMode(bool host, bool client)
     {
-        if (disposed || (host, client) == (LanHost, LanClient)) return;
+        if (disposed || (!restoringLan && (host, client) == (LanHost, LanClient))) return;
         if (host && client) throw new ArgumentException("局域网角色不能同时为播放端和游戏端。");
+        restoringLan = false;
         (LanHost, LanClient) = (host, client);
         remote = default;
         markerFailed = false;
+        ApplyFollowPreference();
         if (host) placementEditor?.Close();
         // Entering the client role detaches the local video, including any in-flight scan.
         // A local -> host switch keeps even a paused video's filtered readings.
@@ -108,6 +128,7 @@ internal sealed partial class BearingLayer : IDisposable
         var changedArrow = settings.EnableBearing != arrowEnabled;
         var changedView = settings.EnableViewBearing != viewEnabled;
         (arrowEnabled, viewEnabled) = (settings.EnableBearing, settings.EnableViewBearing);
+        if (changedMedia) ResetFollow();
         if (changedArrow || changedView || changedMedia || changedPlayback)
         {
             InvalidateScan();
@@ -129,11 +150,13 @@ internal sealed partial class BearingLayer : IDisposable
 
     private DisplayTarget? gameScreen;
     private bool hidden;
-    private string? guideId, authorLayout;
+    private string? authorLayout;
+    private long guideOwnerId;
     internal void SetGameScreen(DisplayTarget? next)
     {
         if (gameScreen == next) return;
         placementEditor?.Close();
+        ResetFollow();
         gameScreen = next;
         preferences.SetScreen(next);
         ShowMarker();
@@ -142,41 +165,71 @@ internal sealed partial class BearingLayer : IDisposable
 
     internal void SetHidden(bool value)
     {
+        if (hidden != value) ResetFollow();
         hidden = value;
         ShowMarker();
     }
 
     internal void OpenGuide(string id, long ownerId, string? owner)
     {
-        authorLayout = BearingPreferences.AuthorLayout(ownerId, owner);
-        if (guideId == id) return;
-        guideId = id;
-        InvalidateScan();
-        if (!preferences.SelectVideo(id, ownerId, owner)) return;
+        if (disposed) return;
+        // Part changes may repeat a BV with missing metadata. Keep a known UID
+        // authoritative, but re-evaluate when the author first becomes known.
+        if (GuideId == id && ownerId == 0)
+        {
+            if (guideOwnerId != 0 || string.IsNullOrWhiteSpace(owner)) return;
+        }
+        var layout = BearingPreferences.AuthorLayout(ownerId, owner);
+        guideOwnerId = ownerId;
+        if (GuideId == id && layout == authorLayout) return;
+        GuideId = id;
+        authorLayout = layout;
+        TryingLayout = false;
+        preferences.SelectGuide(id, layout);
         ResetLayout();
         LayoutChanged?.Invoke();
     }
 
     internal void UsePreset(string id)
     {
-        if (disposed || !preferences.Select(id)) return;
-        if (guideId != null)
+        if (disposed) return;
+        bool changed = preferences.Select(id);
+        if (!changed && (id != ActiveLayoutId || GuideId == null)) return;
+        TryingLayout = false;
+        if (GuideId != null)
         {
-            preferences.Remember(guideId);
+            preferences.Remember(GuideId);
             Persist("已为这条攻略记住布局。");
         }
-        ResetLayout();
+        if (changed) ResetLayout();
         LayoutChanged?.Invoke();
     }
 
-    internal void PresetChanged(string message, bool reset)
+    internal bool TryAutoLayout(string name, BearingRoi roi)
+    {
+        if (disposed || !preferences.Create(name, roi)) return false;
+        TryingLayout = true;
+        PresetChanged($"已另存「{name}」并开始试用。确认对齐后，可为本攻略记住。", reset: true);
+        return true;
+    }
+
+    internal void RemoveLayout()
+    {
+        if (disposed || !preferences.RemoveActive()) return;
+        TryingLayout = false;
+        if (GuideId != null) preferences.SelectGuide(GuideId, authorLayout);
+        PresetChanged("已删除布局。", reset: true);
+    }
+
+    internal void PresetChanged(string message, bool reset, bool remember = false)
     {
         if (disposed) return;
-        if (reset)
+        if (remember)
         {
-            if (guideId != null) preferences.Remember(guideId);
-            ResetLayout();
+            TryingLayout = false;
+            if (GuideId != null) preferences.Remember(GuideId);
         }
+        if (reset) ResetLayout();
         Persist(message);
         LayoutChanged?.Invoke();
     }
@@ -212,6 +265,7 @@ internal sealed partial class BearingLayer : IDisposable
         if (disposed || IsPlacingMarker) return;
         var placement = preferences.Placement with { Radius = radius };
         if (!placement.Valid) return;
+        ResetFollow();
         preferences.CommitPlacement(placement);
         ShowMarker();
         if (persist) Persist("已保存标记大小。");
@@ -223,6 +277,7 @@ internal sealed partial class BearingLayer : IDisposable
         var previousState = launcher.WindowState;
         var launcherClosed = false;
         var editor = new MarkerPlacementEditor(launcher, suggested ?? preferences.Placement, gameScreen?.Bounds);
+        ResetFollow();
         placementEditor = editor;
         void CloseWithLauncher(object? sender, EventArgs args)
         {
@@ -270,6 +325,7 @@ internal sealed partial class BearingLayer : IDisposable
 
     private void ResetLayout()
     {
+        ResetFollow();
         InvalidateScan();
         arrowTracker.Reset();
         viewTracker.Reset();
@@ -422,7 +478,7 @@ internal sealed partial class BearingLayer : IDisposable
     {
         if (disposed) return;
         var (facing, cone) = ActiveReadings();
-        if (LanHost || samplingGame || hidden || IsPlacingMarker || (facing is null && cone is null))
+        if (LanHost || samplingGame || hidden || IsPlacingMarker || (facing is null && cone is null && offset is null))
         {
             if (marker is null) return;
             if (marker.IsVisible) marker.HideMarker();
@@ -434,7 +490,7 @@ internal sealed partial class BearingLayer : IDisposable
         try
         {
             marker ??= new BearingMarker();
-            marker.Draw(preferences.Placement, facing, cone, animate: LanClient || Playing(player!, sample!));
+            marker.Draw(preferences.Placement, facing, cone, animate: LanClient || player != null && sample != null && Playing(player, sample), guideOffset: offset);
         }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException)
         {
@@ -454,6 +510,7 @@ internal sealed partial class BearingLayer : IDisposable
     public void Dispose()
     {
         if (disposed) return;
+        EnableFollow(false);
         disposed = true;
         generation++;
         scheduler.Stop();

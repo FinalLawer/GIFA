@@ -71,7 +71,8 @@ internal static class WindowCaptureChecks
                     ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, FormBorderStyle = FormBorderStyle.None,
                     Location = client.Location, ClientSize = new Size(120, 120), BackColor = Color.Magenta
                 };
-                cover.Show();
+                cover.TopMost = true;
+                cover.Show(window);
                 cover.Refresh();
                 await Task.Delay(350);
                 var point = new Point(client.X + 48, client.Y + 48);
@@ -138,6 +139,7 @@ internal static class WindowCaptureChecks
                     cover.RectangleToScreen(cover.ClientRectangle), Screen.FromHandle(cover.Handle).Bounds);
                 var second = await WindowMapCapture.CaptureAsync(borderless, size, CancellationToken.None, () => true);
                 CheckGrid(second, Color.White, Color.Blue, Color.Lime, Color.Red);
+                await CheckFollowAsync(window, cover);
                 passed = true;
             }
             catch (Exception ex) { failure = ex; }
@@ -147,6 +149,7 @@ internal static class WindowCaptureChecks
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         if (!passed || !window.IsDisposed) throw new InvalidOperationException("Window check did not complete");
         Console.WriteLine("PASS WGC covered and borderless crops, PID rejection, foreground loss, pre- and mid-capture cancellation");
+        Console.WriteLine("PASS continuous WGC covered map, changed terrain, missing HUD, cancellation and recovery");
 
         static void CheckGrid(RgbaSquare frame, Color topLeft, Color topRight, Color bottomLeft, Color bottomRight)
         {
@@ -162,6 +165,71 @@ internal static class WindowCaptureChecks
                     throw new InvalidOperationException($"Unexpected WGC client pixel at ({x},{y})");
             }
         }
+    }
+
+    private static async Task CheckFollowAsync(TestWindow window, TestWindow cover)
+    {
+        // Use the real placement, projection and freshness checks. Change the
+        // terrain under the occluder so stale or desktop pixels cannot pass.
+        window.ClientSize = new Size(640, 540);
+        var client = window.RectangleToScreen(window.ClientRectangle);
+        var hwnd = window.Handle;
+        var display = Screen.FromHandle(hwnd).Bounds;
+        var marker = new MarkerPlacement(client.X + 82, client.Y + 70, 51);
+        var center = new Point(client.X + 82, client.Y + 70);
+        cover.Bounds = new Rectangle(client.Location, new Size(160, 140));
+        bool reverse = false, hud = true, pulse = false;
+        window.Paint += (_, e) =>
+        {
+            e.Graphics.FillRectangle(Brushes.Black, 0, 0, 204, 204);
+            if (hud)
+            {
+                e.Graphics.FillEllipse(reverse ? Brushes.LightGray : Brushes.Gray, 31, 19, 102, 102);
+                e.Graphics.FillPie(reverse ? Brushes.Gray : Brushes.LightGray, 31, 19, 102, 102, -90, 180);
+                e.Graphics.FillEllipse(Brushes.Cyan, 76, 64, 12, 12);
+            }
+            e.Graphics.FillRectangle(pulse ? Brushes.White : Brushes.Gray, 185, 185, 8, 8);
+        };
+        using var timer = new System.Windows.Forms.Timer { Interval = 30 };
+        timer.Tick += (_, _) => { pulse = !pulse; window.Invalidate(new Rectangle(185, 185, 8, 8)); };
+        window.Refresh();
+        timer.Start();
+        await Task.Delay(200);
+        if (WindowFromPoint(center) != cover.Handle) throw new InvalidOperationException("Uncovered follow fixture");
+        using var inFlight = new CancellationTokenSource();
+        int starts = 0;
+        using var capture = new FollowCapture(window, () =>
+        {
+            if (++starts == 1) inFlight.Cancel();
+        });
+        Task<byte[]?> Read(CancellationToken token = default) =>
+            Task.Run(() => capture.Read(hwnd, marker, display, token));
+        if (capture.Read(hwnd, MarkerPlacement.Default, display, default) != null ||
+            !capture.LastIssue.Contains("重新对齐") || starts != 0)
+            throw new InvalidOperationException("Invalid placement started WGC or lacked a diagnosis");
+        try
+        {
+            await Read(inFlight.Token);
+            throw new InvalidOperationException("Continuous WGC ignored cancellation after starting");
+        }
+        catch (OperationCanceledException ex) when (starts == 1 && ex.CancellationToken == inFlight.Token) { }
+        if (capture.LastIssue != "") throw new InvalidOperationException("Stale issue after cancellation");
+
+        var first = await Read();
+        if (first == null || first[80 * 160 + 40] >= first[80 * 160 + 120] || capture.LastIssue != "")
+            throw new InvalidOperationException("Missing initial terrain: " + capture.LastIssue);
+        hud = false;
+        window.Refresh();
+        await Task.Delay(150);
+        if (await Read() != null || string.IsNullOrWhiteSpace(capture.LastIssue))
+            throw new InvalidOperationException("Missing HUD did not produce an issue");
+        reverse = hud = true;
+        window.Refresh();
+        await Task.Delay(150);
+        var last = await Read();
+        if (last == null || last[80 * 160 + 40] <= last[80 * 160 + 120] || capture.LastIssue != "" ||
+            starts != 2 || WindowFromPoint(center) != cover.Handle)
+            throw new InvalidOperationException("Continuous capture did not recover in place: " + capture.LastIssue);
     }
 
     private static void Reject(Action action)

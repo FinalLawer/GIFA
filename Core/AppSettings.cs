@@ -19,7 +19,7 @@ public sealed class AppSettings
     public int LastPageCount { get; set; }
     public DateTimeOffset LastWatchedAt { get; set; }
     public bool LightTheme { get; set; }
-    public bool SidebarExpanded { get; set; }
+    public bool SidebarExpanded { get; set; } = true;
     public LauncherCloseAction CloseAction { get; set; } = LauncherCloseAction.Ask;
     public bool ResumeOnLaunch { get; set; } = true;
     public bool Pinned { get; set; } = true;
@@ -35,6 +35,7 @@ public sealed class AppSettings
     public bool EnableSubtitle { get; set; }
     public bool EnableBearing { get; set; }
     public bool EnableViewBearing { get; set; }
+    public bool EnableFollow { get; set; }
     public string LanRole { get; set; } = "local";
     public string LanAddress { get; set; } = "";
     public string ScreenMode { get; set; } = "single";

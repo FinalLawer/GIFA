@@ -150,8 +150,15 @@
             frames: quality?.totalVideoFrames ?? 0, dropped: quality?.droppedVideoFrames ?? 0, subtitle });
     }
 
+    let stream;
+    let revision = Math.random().toString(36);
+    function resetFollow() {
+        stream = current?.currentSrc;
+        revision = Math.random().toString(36);
+    }
     const onMedia = event => {
         if (event.type === 'loadedmetadata') mediaPart = partKey(location);
+        if (['loadedmetadata', 'seeking', 'seeked', 'emptied', 'loadstart'].includes(event.type)) resetFollow();
         report(event.type);
     };
     function discover() {
@@ -173,6 +180,7 @@
             report('navigation');
         }
         if (videoChanged || addressChanged) {
+            resetFollow();
             lastBearingFrame = null;
             refreshLeanPanels();
             if (compact) style(); // native side rechecks the first ready sample
@@ -333,6 +341,31 @@
         },
         sample() { report('sample'); },
         frameBatch,
+        followFrame({url,width,height,area,reference}) {
+            if (current?.currentSrc !== stream) resetFollow();
+            if (mediaPart !== partKey(location) || lastAddress !== url || location.href !== url || !current?.isConnected ||
+                current !== find() || current.seeking || current.ended || document.hidden ||
+                current.videoWidth !== width || current.videoHeight !== height ||
+                !Number.isFinite(current.currentTime)) return null;
+            const pixels = operations.frame(area);
+            const baseline = reference ? operations.frame(reference) : null;
+            return pixels || baseline ? {pixels, baseline, time:current.currentTime, revision} : null;
+        },
+        followReady({url,stamp}) {
+            return mediaPart === partKey(location) && location.href === url && lastAddress === url && revision === stamp &&
+                !!current?.isConnected && current === find() && stream === current.currentSrc &&
+                !current.seeking && current.readyState >= 2 && !current.ended && !document.hidden;
+        },
+        followBack({url,stamp,time,deadline}) {
+            if (!operations.followReady({url,stamp}) || !Number.isFinite(deadline) || Date.now() > deadline ||
+                !Number.isFinite(time) || time < 0 || !(current.currentTime - time >= 2 && current.currentTime - time <= 150))
+                return false;
+            if (current.seekable && !Array.from({length:current.seekable.length},
+                (_,i)=> time >= current.seekable.start(i) && time <= current.seekable.end(i)).some(Boolean)) return false;
+            resetFollow();
+            current.currentTime = time;
+            return true;
+        },
         mapSample({ url, width, height, side }) {
             if (!current?.isConnected || current.seeking || location.href !== url ||
                 current.videoWidth !== width || current.videoHeight !== height ||

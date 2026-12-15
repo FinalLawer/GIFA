@@ -19,14 +19,29 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args is ["--settings", var output])
+        {
+            Tests.SettingsChecks.Run(output);
+            return;
+        }
         if (args.Contains("--window-capture"))
         {
             Tests.WindowCaptureChecks.RunAsync().GetAwaiter().GetResult();
             Console.WriteLine("PASS window capture");
             return;
         }
+        Tests.FollowCaptureChecks.Run();
+        Tests.FollowMatchChecks.Run();
+        Console.WriteLine("PASS follow checks");
+        if (args is ["--pairs", var directory])
+        {
+            Tests.FollowMatchChecks.RunPairs(directory);
+            return;
+        }
         CalibrationChecks.Run();
         var temp = Directory.CreateTempSubdirectory("dual-check-").FullName;
+        Tests.LayoutChecks.Run(temp);
+        Console.WriteLine("PASS layout memory");
         var a = new DisplayTarget("A", "main", new Rectangle(0, 0, 2560, 1440), true);
         var b = new DisplayTarget("B", "left", new Rectangle(-1920, -240, 1920, 1080), false);
         var s = new AppSettings
@@ -119,7 +134,72 @@ internal static class Program
         store.Save(config);
         Check(store.Load().LanRole == "client" && store.Load().LanAddress == config.LanAddress, "restart role");
         store.Save(saved);
+        FollowPreferences(temp);
         if (args.Contains("--desktop")) Native(temp);
+    }
+
+    private static void FollowPreferences(string temp)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(temp, "follow-settings")).FullName;
+        var settingsPath = Path.Combine(directory, "settings.json");
+        File.WriteAllText(settingsPath, "{\"enableBearing\":false}");
+        var store = new SettingsStore(directory);
+        var settings = store.Load();
+        int saves = 0;
+        BearingLayer Layer(AppSettings options, bool restoringLan = false) => new(directory, options,
+            () => { store.Save(options); saves++; }, error => throw new InvalidOperationException(error), restoringLan);
+
+        using (var layer = Layer(settings))
+        {
+            Check(!settings.EnableFollow && !layer.Following && !settings.EnableBearing, "legacy config defaults follow off");
+            layer.SetFollowPreference(true);
+            Check(layer.Following && store.Load().EnableFollow && saves == 1, "user opt-in persists");
+        }
+
+        using (var layer = Layer(store.Load()))
+        {
+            Check(layer.Following && saves == 1, "local restart resumes follow without saving");
+            layer.SetLanMode(true, false);
+            layer.SetFollowPreference(false);
+            Check(!layer.Following && !layer.FollowAvailable && store.Load().EnableFollow && saves == 1,
+                "LAN host pauses capture and retains local preference");
+            layer.SetLanMode(false, true);
+            Check(!layer.Following && !layer.FollowAvailable, "LAN client keeps follow paused");
+            layer.SetLanMode(false, false);
+            Check(layer.Following && saves == 1, "returning to local resumes follow without saving");
+        }
+
+        settings = store.Load();
+        settings.LanRole = "client";
+        settings.LanAddress = "192.168.10.1";
+        store.Save(settings);
+        using (var layer = Layer(store.Load(), restoringLan: true))
+        {
+            layer.SetFollowPreference(false);
+            Check(!layer.Following && !layer.FollowAvailable && store.Load().EnableFollow && saves == 1,
+                "unavailable LAN restore keeps follow paused and preference intact");
+            layer.SetLanMode(false, false);
+            Check(layer.Following && layer.FollowAvailable && saves == 1,
+                "explicit local selection resumes when the saved LAN role could not start");
+        }
+
+        using (var layer = Layer(store.Load(), restoringLan: true))
+        {
+            Check(!layer.Following, "no follow capture while LAN role is restoring");
+            layer.SetLanMode(false, true);
+            Check(!layer.Following, "LAN restore never enables local follow");
+            layer.SetLanMode(false, false);
+            Check(layer.Following, "explicit local selection resumes after LAN startup");
+            layer.SetFollowPreference(false);
+            Check(!layer.Following && !store.Load().EnableFollow && saves == 2, "explicit off persists");
+        }
+
+        using (var layer = Layer(store.Load()))
+        {
+            layer.SetLanMode(false, true);
+            layer.SetLanMode(false, false);
+            Check(!layer.Following && saves == 2, "restart and LAN role changes preserve explicit off");
+        }
     }
 
     private static void SyntheticMap()
@@ -167,8 +247,8 @@ internal static class Program
                 Check(window.SetDualScreen(null) && window.SaveBounds() == original, "Win32 restored");
             }
         }
-        var app = new App();
-        app.InitializeComponent();
+        var app = new Tests.CheckApp();
+
         using (var session = new DesktopSession(app, temp, verification: true))
         {
             var launcher = new Launcher(session);
@@ -176,6 +256,8 @@ internal static class Program
             launcher.Arrange(new System.Windows.Rect(0, 0, 1120, 680));
             Check(launcher.DisplayMode.SelectedValue is string && launcher.ShortcutOptions.Content != null, "WPF settings loaded");
             Check(launcher.HideOnGameExit.IsChecked == false, "load disabled exit option");
+            using (var layer = new BearingLayer(temp, new AppSettings(), () => { }, _ => { }))
+                layer.SettingsPanel().Measure(new System.Windows.Size(640, double.PositiveInfinity));
             new System.Windows.Interop.WindowInteropHelper(launcher).EnsureHandle();
             var preview = new BearingRoiEditor(launcher, new(.148, .25, .15), new RgbaSquare(new byte[256 * 256 * 4], 256),
                 640, 360, _ => throw new Exception("unexpected zoom"), new FrameArea(0, 0, 223d / 640, 223d / 360, 223));

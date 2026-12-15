@@ -132,6 +132,37 @@ internal static class MapLocator
         return match is { Score: >= .34 } ? match : null;
     }
 
+    // Same sampling grid, directional coverage and contrast as the free search.
+    // Require evidence at the saved radius, never accept an icon alone.
+    internal static double CalibratedRimScore(RgbaSquare frame, MapCircle saved, out bool distinctWeakRim)
+    {
+        distinctWeakRim = false;
+        int n = Math.Min(256, frame.Edge);
+        if (n < 90 || saved.Radius*n < 10) return 0;
+        var pixels = new int[n*n];
+        var rgb = frame.Pixels;
+        for (int y=0; y<n; y++)
+        for (int x=0; x<n; x++)
+        {
+            int i=frame.At((int)((x+.5)*frame.Edge/n),(int)((y+.5)*frame.Edge/n));
+            pixels[y*n+x] = (rgb[i]<<16) | (rgb[i+1]<<8) | rgb[i+2];
+        }
+        double cx = saved.X*n, cy = saved.Y*n, r = saved.Radius*n;
+        double score = Ring(pixels,n,cx,cy,r);
+        if (score is >= .34 and < .43)
+        {
+            // A textured background can score on many concentric circles.
+            // Probe beyond Ring's outermost taps and require the same margin
+            // used to disambiguate competing circles in Locate.
+            double gap = 4 * RingOffset(r);
+            distinctWeakRim = Ring(pixels,n,cx,cy,r-gap) <= score-.06 &&
+                Ring(pixels,n,cx,cy,r+gap) <= score-.06;
+        }
+        return score;
+    }
+
+    private static double RingOffset(double radius) => Math.Clamp(radius*.022,1.25,2.5);
+
     private static int Difference(int a, int b) => Math.Max(Math.Abs((a >> 16) - (b >> 16)),
         Math.Max(Math.Abs((a & 255) - (b & 255)), Math.Abs(((a >> 8) & 255) - ((b >> 8) & 255))));
 
@@ -140,7 +171,7 @@ internal static class MapLocator
         int hits = 0, valid = 0, total = 0;
         Span<int> parts = stackalloc int[4];
         parts.Clear();
-        double offset = Math.Clamp(r * .022, 1.25, 2.5);
+        double offset=RingOffset(r);
         for (int i = 0; i < Rays.Length; i++)
         {
             var (u, v) = Rays[i];

@@ -65,6 +65,7 @@ internal sealed partial class BearingLayer
     {
         if (LanHost) throw new InvalidOperationException("请在游戏端对齐小地图。");
         if (disposed || samplingGame || IsPlacingMarker) throw new InvalidOperationException("请先结束当前标定。");
+        ResetFollow();
         samplingGame = true;
         try
         {

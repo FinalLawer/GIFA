@@ -9,7 +9,7 @@
     <SolidColorBrush x:Key="FieldBrush" Color="#232321" />
     <SolidColorBrush x:Key="HoverBrush" Color="#2B2A28" />
     <SolidColorBrush x:Key="PressedBrush" Color="#33322F" />
-    <SolidColorBrush x:Key="SelectedBrush" Color="#2B2A28" />
+    <SolidColorBrush x:Key="SelectedBrush" Color="#214139" />
     <SolidColorBrush x:Key="SoftSeparatorBrush" Color="#272725" />
     <SolidColorBrush x:Key="SeparatorBrush" Color="#2E2D2A" />
     <SolidColorBrush x:Key="BorderBrush" Color="#3B3A36" />
@@ -34,7 +34,7 @@
     <SolidColorBrush x:Key="TrackBrush" Color="#41403B" />
     <SolidColorBrush x:Key="ScrollBrush" Color="#4B4943" />
     <SolidColorBrush x:Key="SwitchOffBrush" Color="#5C5A54" />
-    <SolidColorBrush x:Key="SwitchOnBrush" Color="#BBB7AD" />
+    <SolidColorBrush x:Key="SwitchOnBrush" Color="#88D6BC" />
     <SolidColorBrush x:Key="SwitchThumbBrush" Color="#F6F3EC" />
     <SolidColorBrush x:Key="SwitchThumbOnBrush" Color="#252420" />
     <SolidColorBrush x:Key="DialogBrush" Color="#272623" />
