@@ -28,6 +28,7 @@ internal sealed class GamepadLayer : IDisposable
     private GamepadBindings bindings;
     private WeakReference<TextBlock>? statusView;
     private BrowserPlayer? player;
+    private bool remoteAvailable;
     private GamepadDisc? disc;
     private nint anchor;
     private PollerStatus pollerStatus = PollerStatus.Connecting;
@@ -65,7 +66,7 @@ internal sealed class GamepadLayer : IDisposable
         {
             if (disposed || settings.EnableGamepad == (enable.IsChecked == true)) return;
             settings.EnableGamepad = enable.IsChecked == true;
-            Update(player);
+            Update(player, remoteAvailable);
             save();
         };
 
@@ -147,14 +148,15 @@ internal sealed class GamepadLayer : IDisposable
         return panel;
     }
 
-    internal void Update(BrowserPlayer? player)
+    internal void Update(BrowserPlayer? player, bool remoteAvailable = false)
     {
         dispatcher.VerifyAccess();
         if (disposed) return;
-        var next = player is { Visible: true } ? player.Handle : 0;
-        if (!ReferenceEquals(this.player, player) || next != anchor) CancelSession();
+        if (remoteAvailable) player = null;
+        if (!ReferenceEquals(this.player, player) || remoteAvailable != this.remoteAvailable) CancelSession();
         this.player = player;
-        anchor = next;
+        this.remoteAvailable = remoteAvailable;
+        RefreshAnchor();
         if (!settings.EnableGamepad)
         {
             StopPoller();
@@ -165,12 +167,27 @@ internal sealed class GamepadLayer : IDisposable
         else if (disc is { IsVisible: true } visible && !TryPlace(visible, null, repositionOnly: true)) CancelSession();
     }
 
-    private bool CanUseGamepad() => !disposed && settings.EnableGamepad && anchor != 0 && player is { Visible: true } &&
+    internal static nint DiscAnchor(nint visiblePlayer, bool remoteAvailable, nint foreground) =>
+        remoteAvailable ? foreground : visiblePlayer;
+
+    private void RefreshAnchor()
+    {
+        // The client has no browser window. Keep the disc on the foreground monitor
+        // and cancel pending input if focus moves before the next stick report.
+        var next = DiscAnchor(player is { Visible: true } ? player.Handle : 0, remoteAvailable,
+            remoteAvailable ? GameForeground.GetForegroundWindow() : 0);
+        if (next == anchor) return;
+        CancelSession();
+        anchor = next;
+    }
+
+    private bool CanUseGamepad() => !disposed && settings.EnableGamepad && anchor != 0 && (remoteAvailable || player is { Visible: true }) &&
         !locked && !suspended && (SuppressInput?.Invoke() != true) &&
         Keyboard.FocusedElement is not (TextBoxBase or PasswordBox);
 
     private void HandleReport(GamepadReport report)
     {
+        if (remoteAvailable) RefreshAnchor();
         var result = controls.Update(report, bindings, CanUseGamepad());
         if (result.DeviceListChanged) RefreshStatus();
         if (result.Selection is not { } selection) return;
@@ -393,6 +410,7 @@ internal sealed class GamepadLayer : IDisposable
         disposed = true;
         StopPoller();
         player = null;
+        remoteAvailable = false;
         anchor = 0;
     }
 }

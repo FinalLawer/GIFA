@@ -23,18 +23,32 @@ internal sealed class BearingSettingsPanel : StackPanel
     private readonly AppSettings settings;
     private readonly BearingPreferences preferences;
     private readonly CheckBox arrow, view;
+    private readonly StackPanel videoControls = new(), placementControls = new();
+    private readonly TextBlock arrowHint = SettingsRows.Text("", muted: true, size: 12);
+    private readonly TextBlock viewHint = SettingsRows.Text("", muted: true, size: 12);
     private readonly ComboBox presets = new()
     {
-        Width = 248, MinHeight = 31, DisplayMemberPath = nameof(BearingPreset.Name), SelectedValuePath = nameof(BearingPreset.Id)
+        Width = 248,
+        MinHeight = 31,
+        DisplayMemberPath = nameof(BearingPreset.Name),
+        SelectedValuePath = nameof(BearingPreset.Id)
     };
     private readonly TextBox name = new() { Width = 248, MinHeight = 31, MaxLength = 40, Tag = "布局名称或 UP 主昵称" };
     private readonly TextBlock detail = SettingsRows.Text(string.Empty, muted: true, size: 12);
     private readonly Slider size = new()
     {
-        Minimum = 60, Maximum = 240, SmallChange = 5, LargeChange = 15, TickFrequency = 5, IsSnapToTickEnabled = true
+        Minimum = MarkerPlacement.MinRadius,
+        Maximum = MarkerPlacement.MaxRadius,
+        SmallChange = 5,
+        LargeChange = 15,
+        TickFrequency = 5,
+        IsSnapToTickEnabled = true
     };
     private readonly TextBlock sizeValue = SettingsRows.Text(string.Empty, muted: true, size: 12);
     private readonly WrapPanel nameForm = new() { Visibility = Visibility.Collapsed };
+    private readonly Button autoVideo, autoGame;
+    private CancellationTokenSource? pendingGame;
+    private readonly TextBlock gameHint = SettingsRows.Text("点击后 10 秒内切回原神。只读取一次左上角画面，不保存截图。", muted: true, size: 12);
     private readonly Button add, rename, calibrate, remove, makeDefault, submitName, cancelName, recenter, dump, openDump, place;
     private NameMode nameMode;
     private string? namePresetId, exportFolder;
@@ -46,7 +60,8 @@ internal sealed class BearingSettingsPanel : StackPanel
         this.settings = settings;
         this.preferences = preferences;
 
-        Children.Add(SettingsRows.Heading("攻略里的小地图", SettingsIcon.Target));
+        Children.Add(videoControls);
+        videoControls.Children.Add(SettingsRows.Heading("攻略里的小地图", SettingsIcon.Target));
         var picker = new WrapPanel();
         var pickerLabel = SettingsRows.Text("视频布局");
         pickerLabel.FontWeight = FontWeights.Medium;
@@ -65,15 +80,17 @@ internal sealed class BearingSettingsPanel : StackPanel
             layer.PresetChanged("已设置启动默认布局。", reset: false);
         });
         AddToRow(picker, makeDefault);
-        Children.Add(picker);
+        videoControls.Children.Add(picker);
 
         var actions = new WrapPanel();
+        autoVideo = Button("自动标定视频", () => _ = AutoVideoAsync());
+        AddToRow(actions, autoVideo);
         add = Button("新增布局", () => ShowNameForm(NameMode.Create));
         calibrate = Button("调整范围", () => _ = EditRoiAsync());
         rename = Button("重命名", () => ShowNameForm(NameMode.Rename));
         remove = Button("删除布局", Remove, style: "DangerButton");
         foreach (var button in new[] { add, calibrate, rename, remove }) AddToRow(actions, button);
-        Children.Add(actions);
+        videoControls.Children.Add(actions);
 
         AutomationProperties.SetName(name, "布局名称");
         name.PreviewKeyDown += (_, args) =>
@@ -84,10 +101,10 @@ internal sealed class BearingSettingsPanel : StackPanel
         submitName = Button("去框选", SubmitName);
         cancelName = Button("取消", () => { HideNameForm(); add.Focus(); }, style: "QuietButton");
         foreach (var element in new FrameworkElement[] { name, submitName, cancelName }) AddToRow(nameForm, element);
-        Children.Add(nameForm);
+        videoControls.Children.Add(nameForm);
         detail.Margin = new Thickness(0, 8, 0, 0);
         AutomationProperties.SetLiveSetting(detail, AutomationLiveSetting.Polite);
-        Children.Add(detail);
+        videoControls.Children.Add(detail);
 
         var tools = new StackPanel();
         var toolActions = new WrapPanel();
@@ -104,13 +121,13 @@ internal sealed class BearingSettingsPanel : StackPanel
         tools.Children.Add(toolActions);
         var disclosure = SettingsRows.Details("识别工具", tools);
         disclosure.Margin = new Thickness(0, 8, 0, 0);
-        Children.Add(disclosure);
+        videoControls.Children.Add(disclosure);
 
         var markerHeading = SettingsRows.Heading("游戏里的标记", SettingsIcon.Compass);
         markerHeading.Margin = new Thickness(0, 20, 0, 0);
         Children.Add(markerHeading);
-        Children.Add(SettingsRows.SwitchRow("显示方位箭头", SettingsRows.Text("显示角色的行进方向，关掉时停止识别角色箭头。", muted: true, size: 12), out var arrowSwitch));
-        Children.Add(SettingsRows.SwitchRow("显示镜头朝向绿弧", SettingsRows.Text("从视频小地图识别镜头朝向，关掉时停止扇形扫描。", muted: true, size: 12), out var viewSwitch));
+        Children.Add(SettingsRows.SwitchRow("显示方位箭头", arrowHint, out var arrowSwitch));
+        Children.Add(SettingsRows.SwitchRow("显示镜头朝向绿弧", viewHint, out var viewSwitch));
         (arrow, view) = (arrowSwitch, viewSwitch);
         arrow.Click += (_, _) => ChangeOptions();
         view.Click += (_, _) => ChangeOptions();
@@ -140,13 +157,20 @@ internal sealed class BearingSettingsPanel : StackPanel
             double width = args.NewSize.Width;
             sizeControl.Width = Math.Clamp(width * .52, 80, width >= 748 ? 340 : 210);
         };
-        Children.Add(SettingsRows.Row("标记大小", sizeControl));
+        Children.Add(placementControls);
+        placementControls.Children.Add(SettingsRows.Row("标记大小", sizeControl));
         place = Button("摆放方位标记 ›", Place, small: false);
         AutomationProperties.SetName(place, "摆放方位标记");
-        Children.Add(SettingsRows.Row("屏幕位置", place, "直接拖动桌面圆环，滚轮调大小，再锁定位置。"));
+        autoGame = Button("自动对齐游戏", () => _ = AutoGameAsync(), small: false);
+        var placement = new WrapPanel();
+        AddToRow(placement, autoGame);
+        AddToRow(placement, place);
+        placementControls.Children.Add(placement);
+        placementControls.Children.Add(gameHint);
+        IsVisibleChanged += (_, _) => { if (!IsVisible) pendingGame?.Cancel(); };
 
-        Loaded += (_, _) => { layer.LayoutChanged += RefreshLayout; Refresh(); };
-        Unloaded += (_, _) => { layer.LayoutChanged -= RefreshLayout; FinishResize(); };
+        Loaded += (_, _) => { layer.LayoutChanged += Refresh; Refresh(); };
+        Unloaded += (_, _) => { layer.LayoutChanged -= Refresh; FinishResize(); };
         Refresh();
     }
 
@@ -159,6 +183,13 @@ internal sealed class BearingSettingsPanel : StackPanel
 
     private void Refresh()
     {
+        videoControls.Visibility = layer.LanClient ? Visibility.Collapsed : Visibility.Visible;
+        placementControls.Visibility = layer.LanHost ? Visibility.Collapsed : Visibility.Visible;
+        if (layer.LanHost) pendingGame?.Cancel();
+        arrowHint.Text = layer.LanHost ? "识别攻略角色的朝向并发送到游戏端。" :
+            layer.LanClient ? "显示播放端识别的角色朝向。" : "显示攻略角色的朝向。关掉时停止识别角色箭头。";
+        viewHint.Text = layer.LanHost ? "识别攻略镜头的朝向并发送到游戏端。" :
+            layer.LanClient ? "显示播放端识别的镜头朝向。" : "从视频小地图识别镜头朝向，关掉时停止扇形扫描。";
         refreshing = true;
         arrow.IsChecked = settings.EnableBearing;
         view.IsChecked = settings.EnableViewBearing;
@@ -186,6 +217,9 @@ internal sealed class BearingSettingsPanel : StackPanel
         bool busy = editing || exporting || layer.IsPlacingMarker;
         bool isDefault = preset.Id == preferences.DefaultId;
         place.IsEnabled = size.IsEnabled = !busy;
+        autoVideo.IsEnabled = !busy && preferences.CanCreate;
+        autoVideo.ToolTip = preferences.CanCreate ? "播放时对比多帧，暂停时检查当前画面。确认后另存为新布局。" : "布局数量已达上限，请先移除不用的自定义布局。";
+        autoGame.IsEnabled = !busy || pendingGame != null;
         makeDefault.Content = isDefault ? "启动默认布局" : "设为启动默认";
         makeDefault.IsEnabled = !busy && !isDefault;
         calibrate.IsEnabled = rename.IsEnabled = remove.IsEnabled = !busy && !preset.BuiltIn;
@@ -241,6 +275,68 @@ internal sealed class BearingSettingsPanel : StackPanel
             != MessageBoxResult.Yes || !preferences.RemoveActive()) return;
         HideNameForm();
         layer.PresetChanged("已删除布局。", reset: true);
+    }
+
+    private async Task AutoVideoAsync()
+    {
+        if (editing || exporting || Window.GetWindow(this) is not { } owner) return;
+        HideNameForm();
+        editing = true;
+        RefreshAvailability();
+        var active = preferences.Active;
+        detail.Text = "正在检查小地图圆心和边缘…";
+        try
+        {
+            var match = await layer.FindVideoMapAsync();
+            if (!IsVisible || !owner.IsVisible || preferences.Active != active) { RefreshLayout(); return; }
+            if (match == null || !layer.StillCurrent(match))
+            {
+                detail.Text = "未找到稳定的小地图。请保持播放窗可见，暂停在清晰的探索画面后重试，或新增布局手动框选。";
+                return;
+            }
+            var dialog = new BearingRoiEditor(owner, match.Roi, match.Frame, match.Width, match.Height,
+                roi => layer.CalibrationFrameAsync(roi), match.Area);
+            if (dialog.ShowDialog() != true) { RefreshLayout(); return; }
+            if (!layer.StillCurrent(match) || preferences.Active != active)
+            {
+                detail.Text = "视频或布局已变化，本次未保存。请重新标定。";
+                return;
+            }
+            var name = Enumerable.Range(1, 100).Select(i => $"自动标定 {i}")
+                .First(n => !preferences.Presets.Any(p => p.Name == n));
+            if (preferences.Create(name, dialog.Roi)) layer.PresetChanged($"已保存「{name}」，可重命名。", true);
+            else detail.Text = "布局已满或参数无效，本次未保存。";
+        }
+        catch (InvalidOperationException) { detail.Text = "无法打开标定预览，请重试。"; }
+        finally { editing = false; RefreshAvailability(); }
+    }
+
+    private async Task AutoGameAsync()
+    {
+        if (pendingGame != null) { pendingGame.Cancel(); return; }
+        if (editing || exporting || layer.IsPlacingMarker || Window.GetWindow(this) is not { } owner) return;
+        FinishResize();
+        using var cancel = new CancellationTokenSource();
+        pendingGame = cancel;
+        editing = true;
+        autoGame.Content = "取消取样";
+        RefreshAvailability();
+        try
+        {
+            var point = await layer.FindGameMapAsync(seconds => gameHint.Text = $"请切到原神探索画面，剩余 {seconds} 秒。仅取一次左上角画面。", cancel.Token);
+            if (!IsVisible || !owner.IsVisible || cancel.IsCancellationRequested) return;
+            gameHint.Text = "请点「锁定位置」或「取消」，也可点击圆环后按 Enter 或 Esc。";
+            layer.PlaceMarker(owner, () => { gameHint.Text = "再次标定时请在 10 秒内切回原神。仅取一次左上角画面。"; Refresh(); }, point);
+        }
+        catch (OperationCanceledException) { gameHint.Text = "已取消，保留原标记位置。"; }
+        catch (InvalidOperationException error) { gameHint.Text = error.Message; }
+        finally
+        {
+            pendingGame = null;
+            autoGame.Content = "自动对齐游戏";
+            editing = false;
+            RefreshAvailability();
+        }
     }
 
     private async Task EditRoiAsync(string? newName = null)
@@ -315,8 +411,11 @@ internal sealed class BearingSettingsPanel : StackPanel
             }
             var dialog = new SaveFileDialog
             {
-                Title = "保存视频小地图识别裁片", Filter = "PNG 图片 (*.png)|*.png",
-                DefaultExt = ".png", AddExtension = true, OverwritePrompt = false,
+                Title = "保存视频小地图识别裁片",
+                Filter = "PNG 图片 (*.png)|*.png",
+                DefaultExt = ".png",
+                AddExtension = true,
+                OverwritePrompt = false,
                 FileName = $"gifa-crop-{DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}.png"
             };
             if (exportFolder is not null) dialog.InitialDirectory = exportFolder;

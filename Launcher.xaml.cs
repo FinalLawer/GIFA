@@ -46,6 +46,7 @@ public partial class Launcher : Window
         HoldRateControl.DisplayMemberPath = nameof(RateChoice.Label);
         HoldRateControl.ItemsSource = new[] { 1.25, 1.5, 2d, 2.5, 3d }.Select(rate => new RateChoice(rate)).ToArray();
         ApplySidebar(host.Settings.SidebarExpanded);
+        RefreshDisplays();
         SetupGuideList();
         GuideNavigation.IsChecked = true;
         AllFilter.IsChecked = true;
@@ -97,7 +98,7 @@ public partial class Launcher : Window
     {
         if (sender is not RadioButton { Tag: string page } || GuidePage is null) return;
         EndRecording();
-        PageTitle.Text = page switch { "bearing" => "方位标定", "player" => "浮窗设置", "shortcuts" => "快捷键", "settings" => "设置", _ => "攻略队列" };
+        PageTitle.Text = page switch { "bearing" => "方位标定", "player" => "显示与布局", "shortcuts" => "快捷键", "settings" => "设置", _ => "攻略队列" };
         PageIcon.Symbol = page;
         GuidePage.Visibility = PageVisibility("guides");
         BearingPage.Visibility = PageVisibility("bearing");
@@ -152,22 +153,84 @@ public partial class Launcher : Window
         var player = host.Player;
         StopPlayerButton.Visibility = player is null ? Visibility.Collapsed : Visibility.Visible;
         if (ActualWidth > 0) UpdateToolbarDensity(ActualWidth);
-        var label = player is null ? "浮窗未启动" : player.Immersive ? "沉浸模式" : player.Visible ? "浮窗已启动" : "浮窗已隐藏";
+        var label = host.LanClient ? (host.RemoteVisible ? "远程攻略" : host.RemoteReady ? "远程已隐藏" : "等待攻略") : player is null ? "浮窗未启动" : player.DualScreen && player.Visible ? "双屏攻略" : player.Immersive ? "沉浸模式" : player.Visible ? "浮窗已启动" : "浮窗已隐藏";
         if (PlayerState.Text != label)
         {
             PlayerState.Text = label;
             PlayerIndicator.SetResourceReference(System.Windows.Shapes.Ellipse.FillProperty,
-                player?.Visible == true ? "SuccessBrush" : "DimBrush");
+                player?.Visible == true || host.RemoteVisible ? "SuccessBrush" : "DimBrush");
         }
         Immersion.IsChecked = player?.Immersive == true;
         Pass.IsChecked = player?.Passthrough == true;
-        Pass.IsEnabled = player is { Immersive: false };
+        Pass.IsEnabled = player is { Immersive: false, DualScreen: false };
+        Immersion.IsEnabled = !host.LanClient && player?.DualScreen != true;
+        Pin.IsEnabled = Fade.IsEnabled = OpacityControl.IsEnabled = player?.DualScreen != true;
     }
 
+    private void ChangeGameExit(object sender, RoutedEventArgs args)
+    {
+        host.Settings.HideOnGameExit = HideOnGameExit.IsChecked == true;
+        host.ResetGameWatch();
+        host.SaveSoon();
+    }
+
+    private bool changingScreens;
+    internal void RefreshDisplays()
+    {
+        changingScreens = true;
+        try
+        {
+            HideOnGameExit.Visibility = MarkerVisibility.Visibility = host.LanHost ? Visibility.Collapsed : Visibility.Visible;
+            HideOnGameExit.IsChecked = host.Settings.HideOnGameExit;
+            DisplayMode.SelectedValue = host.Settings.ScreenMode;
+            GameDisplay.ItemsSource = VideoDisplay.ItemsSource = host.Screens;
+            GameDisplay.SelectedItem = host.Layout.Game ?? host.Screens.FirstOrDefault(s => s.Id == host.Settings.GameScreen) ?? host.Screens.FirstOrDefault();
+            VideoDisplay.SelectedItem = host.Layout.Video ?? host.Screens.FirstOrDefault(s => s.Id == host.Settings.VideoScreen) ??
+                host.Screens.FirstOrDefault(s => !Equals(s, GameDisplay.SelectedItem));
+            GameDisplay.IsEnabled = VideoDisplay.IsEnabled = host.Screens.Length >= 2;
+            DisplaySummary.Text = host.Layout.Status;
+            MarkerVisibility.Content = host.MarkerHidden ? "显示方向" : "隐藏方向";
+        }
+        finally { changingScreens = false; }
+    }
+
+    private async void DisplayModeChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (changingScreens || DisplayMode.SelectedValue is not string mode) return;
+        await host.TryAsync(() => host.ChangeDisplaysAsync(mode, mode == "auto" ? "" : host.Settings.GameScreen,
+            mode == "auto" ? "" : host.Settings.VideoScreen));
+    }
+
+    private async void ScreenChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (changingScreens || GameDisplay.SelectedItem is not DisplayTarget game || VideoDisplay.SelectedItem is not DisplayTarget video) return;
+        if (game == video)
+        {
+            var previous = args.RemovedItems.OfType<DisplayTarget>().FirstOrDefault(s => host.Screens.Contains(s) && s != game)
+                ?? host.Screens.FirstOrDefault(s => s != game);
+            if (previous == null) return;
+            if (sender == GameDisplay) video = previous;
+            else game = previous;
+        }
+        await host.TryAsync(() => host.ChangeDisplaysAsync("dual", game.Id, video.Id));
+    }
+
+    private async void SwapDisplays(object sender, RoutedEventArgs args)
+    {
+        if (GameDisplay.SelectedItem is DisplayTarget game && VideoDisplay.SelectedItem is DisplayTarget video)
+            await host.TryAsync(() => host.ChangeDisplaysAsync("dual", video.Id, game.Id));
+        else host.Status("请先连接扩展屏。");
+    }
+
+    private async void DetectDisplays(object sender, RoutedEventArgs args) =>
+        await host.TryAsync(() => host.ChangeDisplaysAsync(host.Settings.ScreenMode, host.Settings.GameScreen, host.Settings.VideoScreen));
+    private void MarkerVisibilityClicked(object sender, RoutedEventArgs args) => host.ToggleMarker();
+    private void GoToBearing(object sender, RoutedEventArgs args) => BearingNavigation.IsChecked = true;
+
     internal void BindProjectionSettings(FrameworkElement content) => ProjectionSettings.Content = content;
-    internal void BindUpdateSettings(FrameworkElement content) => UpdateSettings.Content = content;
     internal void BindBearingSettings(FrameworkElement content) => BearingSettings.Content = content;
     internal void BindGamepadSettings(FrameworkElement content) => GamepadSettings.Content = content;
+    internal void BindUpdateSettings(FrameworkElement content) => UpdateSettings.Content = content;
     internal void SetUpdateAvailable(bool available) => UpdateDot.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
     internal void SetAccountState(string? nickname)
     {
@@ -237,7 +300,7 @@ public partial class Launcher : Window
     private void SetPalette(bool light)
     {
         if (appliedLightTheme == light) return;
-        var palette = new ResourceDictionary { Source = new Uri(light ? "Themes/Light.xaml" : "Themes/Dark.xaml", UriKind.Relative) };
+        var palette = new ResourceDictionary { Source = new Uri(light ? "/GIFA;component/Themes/Light.xaml" : "/GIFA;component/Themes/Dark.xaml", UriKind.Relative) };
         Application.Current.Resources.MergedDictionaries[0] = palette;
         appliedLightTheme = light;
         ThemeLabel.Text = light ? "切换为深色" : "切换为浅色";
@@ -304,7 +367,7 @@ public partial class Launcher : Window
         base.OnDeactivated(args);
     }
 
-    internal void ForceClose() { closing = true; Close(); }
+    internal void ForceClose() { search?.Cancel(); closing = true; Close(); }
     protected override void OnClosing(System.ComponentModel.CancelEventArgs args)
     {
         base.OnClosing(args);

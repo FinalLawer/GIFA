@@ -15,8 +15,8 @@ internal sealed class GamepadBindings
     [
         new(null, "", "未绑定", "未绑定"),
         new(PlayerAction.TogglePlay, "togglePlay", "播放 / 暂停", "暂停"),
-        new(PlayerAction.SeekBack, "seekBack", "后退 5 秒", "后退"),
-        new(PlayerAction.SeekForward, "seekFwd", "前进 5 秒", "快进"),
+        new(PlayerAction.SeekBack, "seekBack", "后退", "后退"),
+        new(PlayerAction.SeekForward, "seekFwd", "前进", "快进"),
         new(PlayerAction.PreviousPart, "prevPart", "上一分 P", "上一P"),
         new(PlayerAction.NextPart, "nextPart", "下一分 P", "下一P"),
         new(PlayerAction.ToggleVisible, "toggleVisible", "浮窗显隐", "显隐"),
@@ -24,6 +24,8 @@ internal sealed class GamepadBindings
         new(PlayerAction.ToggleOpacity, "toggleOpacity", "半透明", "透明"),
         new(PlayerAction.ToggleImmersion, "toggleImmersion", "纯视频沉浸", "沉浸"),
         new(PlayerAction.CycleRate, "cycleSpeed", "循环倍速", "倍速"),
+        new(PlayerAction.ToggleDualScreen, "dualScreen", "双屏 / 浮窗", "双屏"),
+        new(PlayerAction.ToggleBearing, "marker", "方向标记", "方向"),
         new(PlayerAction.HoldRate, "holdSpeed", "长按临时倍速", "加速")
     ];
 

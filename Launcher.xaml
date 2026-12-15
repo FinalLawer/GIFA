@@ -173,7 +173,7 @@
                         <RadioButton x:Name="GuideNavigation" Tag="guides" Content="攻略队列" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="攻略队列" Checked="PageSelected" />
                         <TextBlock Text="跟跑设置" Style="{StaticResource NavCaption}" Margin="8,8,0,2" />
                         <RadioButton x:Name="BearingNavigation" Tag="bearing" Content="方位标定" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="方位标定" Checked="PageSelected" />
-                        <RadioButton Tag="player" Content="浮窗设置" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="浮窗设置" Checked="PageSelected" />
+                        <RadioButton Tag="player" Content="显示与布局" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="显示与布局" Checked="PageSelected" />
                         <RadioButton x:Name="ShortcutsNavigation" Tag="shortcuts" Content="快捷键" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="快捷键" Checked="PageSelected" />
                     </StackPanel>
                     <Grid DockPanel.Dock="Bottom">
@@ -344,6 +344,87 @@
                         </ScrollViewer>
                         <ScrollViewer x:Name="PlayerPage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
                             <StackPanel Margin="18,16,18,4" MaxWidth="940">
+                                <GroupBox Style="{StaticResource SettingCard}" Header="局域网双机" Tag="player">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" x:Name="ForgetDevice" Content="解除配对" Click="ForgetDeviceClicked" Margin="8,0,0,0" />
+                                            <Button DockPanel.Dock="Right" x:Name="LocalOnly" Content="回到本机" Click="LocalClicked" Margin="8,0,0,0" />
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="NetworkState" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="NetworkHelp" Style="{StaticResource Tip}" Margin="0,3,0,0" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <WrapPanel Margin="0,12,0,0">
+                                            <ComboBox x:Name="NetworkRole" Width="146" SelectedValuePath="Tag" SelectedIndex="0" SelectionChanged="NetworkRoleChanged" AutomationProperties.Name="选择双机角色">
+                                                <ComboBoxItem Tag="local" Content="选择双机角色" />
+                                                <ComboBoxItem Tag="host" Content="播放端" />
+                                                <ComboBoxItem Tag="client" Content="游戏端" />
+                                            </ComboBox>
+                                            <Button x:Name="HostScreen" Content="切换全屏 / 浮窗" Click="HostScreenClicked" Margin="8,0,0,0" Visibility="Collapsed" />
+                                            <Button x:Name="RemotePlay" Content="播放 / 暂停" Click="RemotePlayClicked" Margin="8,0,0,0" Visibility="Collapsed" />
+                                            <Button x:Name="RemoteShow" Content="显示 / 隐藏攻略" Click="RemoteShowClicked" Margin="8,0,0,0" Visibility="Collapsed" />
+                                        </WrapPanel>
+                                        <StackPanel x:Name="HostDetails" Visibility="Collapsed">
+                                            <TextBlock Style="{StaticResource Tip}" Margin="0,10,0,6" Text="选与游戏电脑同网段的地址。启动后在这台电脑打开攻略，游戏端输入下方配对码。" />
+                                            <WrapPanel>
+                                                <ComboBox Width="246" x:Name="HostAdapter" AutomationProperties.Name="监听网卡" />
+                                                <Button Content="刷新" Click="RefreshAdapters" Margin="6,0,0,0" />
+                                                <Button x:Name="StartHosting" Content="启动播放端" Click="StartHostingClicked" Margin="6,0,0,0" />
+                                            </WrapPanel>
+                                            <TextBlock x:Name="PairCode" FontFamily="Consolas" FontSize="20" Margin="0,8,0,0" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <StackPanel x:Name="ClientDetails" Visibility="Collapsed">
+                                            <TextBlock Style="{StaticResource Tip}" Margin="0,10,0,6" Text="搜索播放端或填写它的 IPv4。连接会关闭这台电脑的攻略窗并保留进度。请核对另一台电脑的地址。" />
+                                            <WrapPanel>
+                                                <TextBox x:Name="HostIp" Width="152" Style="{StaticResource FilledTextBox}" Tag="播放端 IPv4" MaxLength="15" AutomationProperties.Name="播放端 IP" />
+                                                <Button x:Name="FindHost" Content="搜索播放端" Click="FindHostClicked" Margin="6,0,0,0" />
+                                                <ComboBox x:Name="FoundHosts" Width="160" Margin="6,0,0,0" Visibility="Collapsed" SelectionChanged="SelectHost" AutomationProperties.Name="发现的地址" />
+                                            </WrapPanel>
+                                            <TextBlock x:Name="FindHint" Style="{StaticResource Tip}" />
+                                            <WrapPanel Margin="0,6,0,0">
+                                                <TextBox x:Name="CodeEntry" Style="{StaticResource FilledTextBox}" Tag="播放端配对码" Width="284" MaxLength="40" AutomationProperties.Name="输入配对码" />
+                                                <Button x:Name="ConnectClient" Content="连接播放端" Margin="6,0,0,0" Click="ConnectClientClicked" />
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </GroupBox>
+                                <GroupBox Style="{StaticResource SettingCard}" Header="本机屏幕" Tag="player">
+                                    <StackPanel>
+                                        <Border Style="{StaticResource SettingLine}">
+                                            <DockPanel>
+                                                <ComboBox x:Name="DisplayMode" DockPanel.Dock="Right" Width="168" SelectedValuePath="Tag" SelectionChanged="DisplayModeChanged" AutomationProperties.Name="使用模式">
+                                                    <ComboBoxItem Tag="auto" Content="自动切换" />
+                                                    <ComboBoxItem Tag="dual" Content="双屏攻略" />
+                                                    <ComboBoxItem Tag="single" Content="单屏浮窗" />
+                                                </ComboBox>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="使用模式" FontWeight="SemiBold" />
+                                                    <TextBlock Text="自动模式默认主屏玩游戏。识别到前台原神后跟随游戏屏。" Style="{StaticResource Tip}" />
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+                                        <Grid Margin="0,10,0,10">
+                                            <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto"/><ColumnDefinition /></Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="游戏屏 · 显示方向" Margin="0,0,0,6" />
+                                                <ComboBox x:Name="GameDisplay" AutomationProperties.Name="游戏屏" SelectionChanged="ScreenChanged" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="交换" Click="SwapDisplays" Margin="10,0,10,0" VerticalAlignment="Bottom" ToolTip="交换游戏屏和攻略屏" />
+                                            <StackPanel Grid.Column="2">
+                                                <TextBlock Text="攻略屏 · 全屏播放" Margin="0,0,0,6" />
+                                                <ComboBox x:Name="VideoDisplay" AutomationProperties.Name="攻略屏" SelectionChanged="ScreenChanged" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock x:Name="DisplaySummary" Style="{StaticResource Tip}" />
+                                        <CheckBox x:Name="HideOnGameExit" Click="ChangeGameExit" Margin="0,12,0,0" Content="退出原神后自动隐藏攻略窗（保持播放状态）" />
+                                        <WrapPanel Margin="0,8,0,0">
+                                            <Button Content="重新检测" Click="DetectDisplays" />
+                                            <Button Content="方位标定" Click="GoToBearing" Margin="8,0,0,0" />
+                                            <Button x:Name="MarkerVisibility" Click="MarkerVisibilityClicked" Margin="8,0,0,0" />
+                                        </WrapPanel>
+                                        <TextBlock Text="游戏请使用窗口或无边框模式。首次跟跑时，在「方位标定」中将圆环对准游戏小地图。隐藏播放器也会隐藏方向。" Style="{StaticResource Tip}" Margin="0,8,0,0" />
+                                    </StackPanel>
+                                </GroupBox>
                                 <GroupBox Style="{StaticResource SettingCard}" Header="窗口行为" Tag="player">
                                     <StackPanel>
                                         <CheckBox x:Name="ResumePreference" Tag="resume" Style="{StaticResource SettingSwitch}" Click="LauncherPreferenceChanged" AutomationProperties.Name="启动时续播">
@@ -422,6 +503,7 @@
                                     <GroupBox.Header><DockPanel><Button Content="恢复默认" Click="ResetKeysClicked" DockPanel.Dock="Right" Height="28" MinHeight="28" Margin="0" />
                                         <TextBlock Text="键盘与鼠标" VerticalAlignment="Center" /></DockPanel></GroupBox.Header>
                                     <StackPanel>
+                                        <ContentControl x:Name="ShortcutOptions" />
                                         <ItemsControl x:Name="KeyList" SizeChanged="KeyListResized">
                                             <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                             <ItemsControl.ItemTemplate><DataTemplate>
@@ -436,7 +518,7 @@
                                             </DataTemplate></ItemsControl.ItemTemplate>
                                         </ItemsControl>
                                         <Expander Header="快捷键和游戏按键冲突时" Style="{StaticResource HelpExpander}" Margin="0,8,0,0">
-                                            <TextBlock Text="单键、侧键和两个倍速动作会同时传给游戏。可以换成游戏里较少用的键。其他组合键由助手独占。" Style="{StaticResource Tip}" />
+                                            <TextBlock Text="开启原神前台限定后，按键也会传给当前窗口。关闭限定时，除单键、侧键和倍速外，组合键由助手独占。" Style="{StaticResource Tip}" />
                                         </Expander>
                                     </StackPanel>
                                 </GroupBox>

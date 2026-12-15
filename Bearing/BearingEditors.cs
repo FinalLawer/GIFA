@@ -57,13 +57,14 @@ internal sealed class BearingRoiEditor : BearingDialog
     internal BearingRoi Roi { get; private set; }
 
     internal BearingRoiEditor(Window owner, BearingRoi initial, RgbaSquare? frame, int videoWidth, int videoHeight,
-        Func<BearingRoi, Task<(RgbaSquare? Frame, int Width, int Height, FrameArea Area)>> captureZoom)
+        Func<BearingRoi, Task<(RgbaSquare? Frame, int Width, int Height, FrameArea Area)>> captureZoom, FrameArea? patch = null)
         : base(owner, "校准视频小地图")
     {
         Roi = initial;
         this.videoWidth = videoWidth;
         this.videoHeight = videoHeight;
         var aspect = videoWidth > 0 && videoHeight > 0 ? (double)videoWidth / videoHeight : 16d / 9;
+        if (patch.HasValue) { aspect = 1; displayArea = patch.Value; }
         var w = Math.Min(500, 296 * aspect);
         var h = w / aspect;
         preview = new Canvas { Width = w, Height = h, ClipToBounds = true, Background = Brushes.DimGray,
@@ -95,7 +96,7 @@ internal sealed class BearingRoiEditor : BearingDialog
             args.Handled = true;
         };
         Body.Children.Add(preview);
-        if (overview is not null)
+        if (overview is not null && patch is null)
         {
             var zoom = new Button { Content = "放大圆心", HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 7) };
             zoom.Click += async (_, _) =>
@@ -130,6 +131,8 @@ internal sealed class BearingRoiEditor : BearingDialog
         Body.Children.Add(fields);
         help = frame is null ? "没有可读的视频预览。可输入百分比；播放视频并启用一个标记后可查看视频像素。" :
             "对准小地图真实圆心；滚轮调半径，Ctrl + 滚轮微调。预览为低分辨率视频像素。";
+        if (patch != null)
+            help = "已定位左上角小地图。拖动圆心、滚轮调大小。保存为新布局，仅关联当前攻略，取消会保留原设置。";
         Hint.Text = help;
         AddButtons(Commit);
         WriteFields();

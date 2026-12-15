@@ -52,21 +52,33 @@ internal sealed partial class DesktopSession : IDisposable
         this.directory = directory;
         storage = new SettingsStore(directory);
         Settings = storage.Load();
+        monitorGame = !verification;
+        InitializeLan();
+        InitializeDisplays();
         web = new WebSession(Path.Combine(directory, "WebView2"));
         saveTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3) };
         saveTimer.Tick += (_, _) => SaveNow();
         if (!verification)
         {
             shortcuts = new ShortcutService((action, phase) => _ = RunActionAsync(action, phase),
-                () => launcher?.SuppressesHotkeys == true || player?.IsEditingChrome == true || bearings?.IsPlacingMarker == true || LoginBrowser != null);
-            ShortcutConflicts = shortcuts.SetBindings(Settings.Shortcuts).Conflicts;
+                () => launcher?.SuppressesHotkeys == true || player?.IsEditingChrome == true || bearings?.IsPlacingMarker == true || LoginBrowser != null,
+                canRecover: action => action switch
+                {
+                    PlayerAction.ToggleVisible => player is { Visible: false } || RemoteReady && !RemoteVisible,
+                    PlayerAction.TogglePassThrough => player?.Passthrough == true,
+                    PlayerAction.ToggleImmersion => player?.Immersive == true,
+                    _ => false
+                });
+            ShortcutConflicts = shortcuts.SetBindings(Settings.Shortcuts, allowPartial: true, gameOnly: Settings.GameOnlyHotkeys).Conflicts;
             tray = new Forms.NotifyIcon { Text = "原神跟跑助手", Visible = false };
             using var icon = new System.Drawing.Icon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico"));
             tray.Icon = (System.Drawing.Icon)icon.Clone();
             tray.ContextMenuStrip = new Forms.ContextMenuStrip();
             tray.ContextMenuStrip.Items.Add("打开启动器", null, (_, _) => ShowLauncher());
             tray.ContextMenuStrip.Items.Add("显示 / 隐藏浮窗", null, (_, _) => _ = RunActionAsync(PlayerAction.ToggleVisible));
-            tray.ContextMenuStrip.Items.Add("停止跟跑", null, (_, _) => StopPlayer());
+            tray.ContextMenuStrip.Items.Add("切换双屏 / 浮窗", null, (_, _) => _ = RunActionAsync(PlayerAction.ToggleDualScreen));
+            tray.ContextMenuStrip.Items.Add("显示 / 隐藏方向", null, (_, _) => _ = RunActionAsync(PlayerAction.ToggleBearing));
+            tray.ContextMenuStrip.Items.Add("停止跟跑", null, (_, _) => { if (LanClient) StartLan("local", "", ""); else StopPlayer(); });
             tray.ContextMenuStrip.Items.Add("退出 GIFA", null, (_, _) => Exit());
             tray.DoubleClick += (_, _) => ShowLauncher();
             tray.Visible = true;
@@ -84,6 +96,7 @@ internal sealed partial class DesktopSession : IDisposable
             launcher.Closed += (_, _) => launcher = null;
             app.MainWindow = launcher;
             AttachExtras(launcher);
+            launcher.RefreshNetwork();
         }
         launcher.Show();
         if (launcher.WindowState == System.Windows.WindowState.Minimized) launcher.WindowState = System.Windows.WindowState.Normal;
@@ -132,6 +145,7 @@ internal sealed partial class DesktopSession : IDisposable
 
     internal async Task<bool> AddAsync(string input, bool play)
     {
+        var initialExit = exitRevision;
         Status("正在读取 B 站视频信息…");
         var address = await metadataClient.ResolveAsync(input);
         if (address is null) { Status("请输入有效的 B 站视频链接、短链或 BV 号。"); return false; }
@@ -140,7 +154,7 @@ internal sealed partial class DesktopSession : IDisposable
         var guide = GuideQueue.Add(Settings, address, data);
         SaveSoon();
         launcher?.RefreshQueue(guide.Id);
-        if (play) await PlayAsync(new BiliVideo(guide.Id, address.Part), data);
+        if (play) await PlayAsync(new BiliVideo(guide.Id, address.Part), data, initialExit);
         else Status("已加入攻略队列。");
         return true;
     }
@@ -152,8 +166,10 @@ internal sealed partial class DesktopSession : IDisposable
         return Enumerable.Range(1, Math.Clamp(Math.Max(guide.Part, guide.PageCount), 1, 3000)).Select(part => new Launcher.PartChoice(part, $"P{part}")).ToArray();
     }
 
-    internal async Task PlayAsync(BiliVideo requested, BiliMetadata? info = null)
+    internal async Task PlayAsync(BiliVideo requested, BiliMetadata? info = null, long? initialExit = null)
     {
+        if (LanClient) { Status("请在播放端选片，或先切回本机模式。"); return; }
+        initialExit ??= exitRevision;
         var token = ++playRequest;
         var metadata = info ?? await MetadataAsync(requested.Id);
         if (exiting || token != playRequest) return;
@@ -165,9 +181,12 @@ internal sealed partial class DesktopSession : IDisposable
         latest = address;
         SaveSoon();
         var active = EnsurePlayer();
+        await ApplyDisplaysAsync();
+        if (exiting || token != playRequest || player != active) return;
+        bearings?.OpenGuide(address.Id, metadata?.OwnerId ?? 0, metadata?.Owner ?? guide.Owner);
         active.SetVideoTitle(guide.Title);
         active.SetPartOptions(PartChoices(guide).Select(choice => (choice.Number, choice.Label)).ToArray());
-        await active.OpenAsync(address, resume);
+        await active.OpenAsync(address, resume, show: initialExit == exitRevision);
         if (exiting || token != playRequest || player != active) return;
         launcher?.RefreshQueue(address.Id);
         PartOpened(address, metadata);
@@ -182,6 +201,19 @@ internal sealed partial class DesktopSession : IDisposable
         active.Notice += Status;
         active.PreferencesChanged += () => { SaveSoon(); launcher?.RefreshPreferences(); };
         active.PresentationChanged += OnPresentation;
+        active.DualScreenFailed += () =>
+        {
+            if (player != active || active.DualScreen) return;
+            if (LanHost) hostFullscreen = false;
+            Layout = new(null, null, "未能载入全屏视频，暂用浮窗。");
+            bearings?.SetGameScreen(null);
+            launcher?.RefreshDisplays();
+        };
+        active.ExitDualRequested += () =>
+        {
+            if (player == active && LanHost) _ = TryAsync(ToggleHostScreenAsync);
+            else if (player == active) _ = TryAsync(() => ChangeDisplaysAsync("single", Settings.GameScreen, Settings.VideoScreen));
+        };
         active.Closed += PlayerWasClosed;
         active.LauncherRequested += ShowLauncher;
         active.LinkRequested += text => _ = TryAsync(() => AddAsync(text, true));
@@ -210,6 +242,7 @@ internal sealed partial class DesktopSession : IDisposable
         {
             latest = address;
             known.TryGetValue(address.Id, out var metadata);
+            bearings?.OpenGuide(address.Id, metadata?.OwnerId ?? 0, metadata?.Owner ?? GuideQueue.Find(Settings, address.Id)?.Owner);
             GuideQueue.UpdatePart(Settings, address, metadata?.Parts.FirstOrDefault(part => part.Number == address.Part)?.Title);
             if (GuideQueue.Find(Settings, address.Id) is { } guide)
                 player?.SetPartOptions(PartChoices(guide).Select(choice => (choice.Number, choice.Label)).ToArray());
@@ -231,6 +264,7 @@ internal sealed partial class DesktopSession : IDisposable
 
     private void OnPresentation()
     {
+        if (player is not { Visible: true }) ResetGameWatch();
         if (player?.Bounds is { } bounds && !Equals(Settings.PlayerBounds, bounds)) { Settings.PlayerBounds = bounds; SaveSoon(); }
         launcher?.RefreshPlaybackActions();
         UpdateExtraVisibility();
@@ -238,7 +272,9 @@ internal sealed partial class DesktopSession : IDisposable
 
     private void PlayerWasClosed()
     {
+        ResetGameWatch();
         player = null;
+        remoteRate = 0;
         holdKeyboard = holdGamepad = false;
         shortcuts?.SetEnabled(false);
         ShortcutConflicts = [];
@@ -255,7 +291,7 @@ internal sealed partial class DesktopSession : IDisposable
         if (launcher is not { } owner) return;
         await web.OpenLoginAsync(owner, loggedIn => SetAccount(loggedIn ? string.Empty : null), () => _ = TryAsync(async () =>
         {
-            if (player is { Video: { } video } active) await active.OpenAsync(video, active.Current?.Position ?? 0, active.Current?.Playing == true);
+            if (player is { Video: { } video } active) await active.OpenAsync(video, active.Current?.Position ?? 0, active.Current?.Playing == true, show: active.Visible);
             Status("已登录 B 站。");
         }));
     }
@@ -268,6 +304,7 @@ internal sealed partial class DesktopSession : IDisposable
 
     internal void StopPlayer()
     {
+        ResetGameWatch();
         ++playRequest;
         if (player?.Bounds is { } bounds) Settings.PlayerBounds = bounds;
         player?.Dispose();
@@ -278,22 +315,44 @@ internal sealed partial class DesktopSession : IDisposable
     {
         await TryAsync(async () =>
         {
+            if (LanClient) { RemoteAction(action, phase, gamepad); return; }
+            if (LanHost && action == PlayerAction.ToggleDualScreen)
+            {
+                if (phase == InputPhase.Pressed) await ToggleHostScreenAsync();
+                return;
+            }
             if (player is null && action == PlayerAction.ToggleImmersion && phase == InputPhase.Pressed)
                 EnsurePlayer().Show();
             if (player is not { } active) return;
+            if (active.DualScreen && action is PlayerAction.ToggleImmersion or PlayerAction.ToggleOpacity or PlayerAction.TogglePassThrough)
+            {
+                if (phase == InputPhase.Pressed) active.ShowFeedback("请先返回浮窗");
+                return;
+            }
             if (action == PlayerAction.HoldRate)
             {
                 if (gamepad) holdGamepad = phase == InputPhase.Pressed;
                 else holdKeyboard = phase == InputPhase.Pressed;
-                await active.HoldAsync(holdGamepad || holdKeyboard ? Settings.HoldRate : null);
+                await active.HoldAsync(ActiveHold);
+                active.ShowFeedback($"播放速度 {(ActiveHold ?? Settings.Rate)}×");
                 return;
             }
             if (phase == InputPhase.Released) return;
             switch (action)
             {
                 case PlayerAction.TogglePlay: await active.CommandAsync("toggle"); break;
-                case PlayerAction.SeekBack: await active.CommandAsync("jump", -5); break;
-                case PlayerAction.SeekForward: await active.CommandAsync("jump", 5); break;
+                case PlayerAction.SeekBack:
+                case PlayerAction.SeekForward:
+                    int delta = action == PlayerAction.SeekBack ? -Settings.BackSeconds : Settings.ForwardSeconds;
+                    if (await active.CommandAsync("jump", delta) == "true")
+                        active.ShowFeedback(delta > 0 ? $"快进 {delta} 秒" : $"后退 {-delta} 秒");
+                    break;
+                case PlayerAction.ToggleDualScreen:
+                    await ChangeDisplaysAsync(active.DualScreen ? "single" : "dual", Settings.GameScreen, Settings.VideoScreen);
+                    break;
+                case PlayerAction.ToggleBearing:
+                    ToggleMarker();
+                    break;
                 case PlayerAction.ToggleVisible: active.ToggleVisible(); break;
                 case PlayerAction.TogglePassThrough: active.TogglePass(); break;
                 case PlayerAction.ToggleOpacity: active.ToggleOpacity(); break;
@@ -312,6 +371,7 @@ internal sealed partial class DesktopSession : IDisposable
                     Settings.Rate = speeds[(Array.IndexOf(speeds, Settings.Rate) + 1) % speeds.Length];
                     await ApplyPlaybackSettingsAsync();
                     launcher?.RefreshPreferences();
+                    active.ShowFeedback($"播放速度 {Settings.Rate}×");
                     Status($"常规倍速：{Settings.Rate}×");
                     break;
             }
@@ -323,38 +383,43 @@ internal sealed partial class DesktopSession : IDisposable
         SaveSoon();
         if (player is not { } active) return;
         active.ApplyWindowSettings();
-        await active.HoldAsync(holdKeyboard || holdGamepad ? Settings.HoldRate : null);
+        await active.HoldAsync(ActiveHold);
     }
 
     internal bool BeginKeyCapture()
     {
         if (player?.Passthrough == true) { Status("请先关闭穿透或沉浸模式。"); return false; }
+        keyCapture = true;
         shortcuts?.SetEnabled(false);
         return true;
     }
 
     internal void EndKeyCapture()
     {
-        if (player is not null && shortcuts is not null)
+        keyCapture = false;
+        if ((player is not null || RemoteReady) && shortcuts is not null)
         {
             var result = shortcuts.SetEnabled(true);
             ShortcutConflicts = result.Conflicts;
-            player.CanRecoverInput = result.ActiveBindings.ContainsKey(PlayerAction.TogglePassThrough.ToString());
+            if (player != null) player.CanRecoverInput = result.ActiveBindings.ContainsKey(PlayerAction.TogglePassThrough.ToString());
         }
         launcher?.RefreshShortcutStatus();
     }
 
-    internal bool ConfigureKeys(Dictionary<string, string> bindings)
+    internal bool ConfigureKeys(Dictionary<string, string> bindings, bool? gameOnly = null)
     {
         if (player?.Passthrough == true) { Status("请先关闭穿透或沉浸模式。"); return false; }
         if (shortcuts is not null)
         {
-            var result = shortcuts.SetBindings(bindings, allowPartial: false);
+            var result = shortcuts.SetBindings(bindings, allowPartial: false, gameOnly: gameOnly ?? Settings.GameOnlyHotkeys);
             if (!result.Success) { Status("快捷键存在冲突或无法识别，原设置保留。"); return false; }
+            ShortcutConflicts = result.Conflicts;
             bindings = result.Bindings.ToDictionary(entry => entry.Key, entry => entry.Value);
             if (player is not null) player.CanRecoverInput = result.ActiveBindings.ContainsKey(PlayerAction.TogglePassThrough.ToString());
         }
+        Settings.GameOnlyHotkeys = gameOnly ?? Settings.GameOnlyHotkeys;
         Settings.Shortcuts = bindings;
+        RefreshPad();
         SaveSoon();
         Status("已保存快捷键。");
         return true;
@@ -402,6 +467,8 @@ internal sealed partial class DesktopSession : IDisposable
     {
         if (disposed) return;
         disposed = exiting = true;
+        DisposeLan();
+        StopDisplayWatch();
         StopPlayer();
         ReleaseExtras();
         web.Dispose();

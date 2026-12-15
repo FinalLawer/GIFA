@@ -7,7 +7,7 @@ using Gifa.Playback;
 
 namespace Gifa.Bearing;
 
-internal sealed class BearingLayer : IDisposable
+internal sealed partial class BearingLayer : IDisposable
 {
     private const int ScanInterval = 80;
     private const int UnreadableRetryInterval = 500;
@@ -29,6 +29,9 @@ internal sealed class BearingLayer : IDisposable
     private MarkerPlacementEditor? placementEditor;
     internal bool IsPlacingMarker => placementEditor is not null;
     private BearingReading? arrow, view;
+    private (BearingReading? Arrow, BearingReading? View) remote;
+    internal bool LanHost { get; private set; }
+    internal bool LanClient { get; private set; }
     private long nextScan, retryAfter, generation;
     private long arrowMissAt, viewMissAt;
     private bool eligible, scanning, arrowEnabled, viewEnabled, markerFailed, disposed;
@@ -50,9 +53,48 @@ internal sealed class BearingLayer : IDisposable
     internal string ActiveLayoutId => preferences.Active.Id;
     internal event Action? LayoutChanged;
 
+    internal void SetLanMode(bool host, bool client)
+    {
+        if (disposed || (host, client) == (LanHost, LanClient)) return;
+        if (host && client) throw new ArgumentException("局域网角色不能同时为播放端和游戏端。");
+        (LanHost, LanClient) = (host, client);
+        remote = default;
+        markerFailed = false;
+        if (host) placementEditor?.Close();
+        // Entering the client role detaches the local video, including any in-flight scan.
+        // A local -> host switch keeps even a paused video's filtered readings.
+        Update(player, sample);
+        LayoutChanged?.Invoke();
+    }
+
+    internal void SetRemoteDirections(double? arrowDegrees, double? viewDegrees)
+    {
+        if (disposed || !LanClient) return;
+        static BearingReading? Reading(double? angle) =>
+            angle is >= 0 and < 360 ? new BearingReading(angle.Value, 1) : null;
+        remote = (Reading(arrowDegrees), Reading(viewDegrees));
+        ShowMarker();
+    }
+
+    private (BearingReading? Arrow, BearingReading? View) ActiveReadings()
+    {
+        if (disposed) return default;
+        if (!LanClient && (!eligible || player is not { Visible: true } source || source.Video != video || sample is null))
+            return default;
+        var (facing, cone) = LanClient ? remote : (arrow, view);
+        return (arrowEnabled ? facing : null, viewEnabled ? cone : null);
+    }
+
+    internal (double? Arrow, double? View) ReadDirections()
+    {
+        var readings = ActiveReadings();
+        return (readings.Arrow?.Degrees, readings.View?.Degrees);
+    }
+
     internal void Update(BrowserPlayer? player, VideoSample? sample)
     {
         if (disposed) return;
+        if (LanClient) (player, sample) = (null, null);
         var currentVideo = player?.Video;
         var currentEligible = player is { Visible: true } source && source.Handle != IntPtr.Zero && currentVideo is not null &&
             sample is { Width: > 0, Height: > 0, Ready: >= 2, Seeking: false };
@@ -85,9 +127,44 @@ internal sealed class BearingLayer : IDisposable
         save();
     }
 
+    private DisplayTarget? gameScreen;
+    private bool hidden;
+    private string? guideId, authorLayout;
+    internal void SetGameScreen(DisplayTarget? next)
+    {
+        if (gameScreen == next) return;
+        placementEditor?.Close();
+        gameScreen = next;
+        preferences.SetScreen(next);
+        ShowMarker();
+        LayoutChanged?.Invoke();
+    }
+
+    internal void SetHidden(bool value)
+    {
+        hidden = value;
+        ShowMarker();
+    }
+
+    internal void OpenGuide(string id, long ownerId, string? owner)
+    {
+        authorLayout = BearingPreferences.AuthorLayout(ownerId, owner);
+        if (guideId == id) return;
+        guideId = id;
+        InvalidateScan();
+        if (!preferences.SelectVideo(id, ownerId, owner)) return;
+        ResetLayout();
+        LayoutChanged?.Invoke();
+    }
+
     internal void UsePreset(string id)
     {
         if (disposed || !preferences.Select(id)) return;
+        if (guideId != null)
+        {
+            preferences.Remember(guideId);
+            Persist("已为这条攻略记住布局。");
+        }
         ResetLayout();
         LayoutChanged?.Invoke();
     }
@@ -95,7 +172,11 @@ internal sealed class BearingLayer : IDisposable
     internal void PresetChanged(string message, bool reset)
     {
         if (disposed) return;
-        if (reset) ResetLayout();
+        if (reset)
+        {
+            if (guideId != null) preferences.Remember(guideId);
+            ResetLayout();
+        }
         Persist(message);
         LayoutChanged?.Invoke();
     }
@@ -131,17 +212,17 @@ internal sealed class BearingLayer : IDisposable
         if (disposed || IsPlacingMarker) return;
         var placement = preferences.Placement with { Radius = radius };
         if (!placement.Valid) return;
-        preferences.Placement = placement;
+        preferences.CommitPlacement(placement);
         ShowMarker();
         if (persist) Persist("已保存标记大小。");
     }
 
-    internal void PlaceMarker(Window launcher, Action finished)
+    internal void PlaceMarker(Window launcher, Action finished, MarkerPlacement? suggested = null)
     {
-        if (disposed || IsPlacingMarker) return;
+        if (disposed || LanHost || IsPlacingMarker) return;
         var previousState = launcher.WindowState;
         var launcherClosed = false;
-        var editor = new MarkerPlacementEditor(launcher, preferences.Placement);
+        var editor = new MarkerPlacementEditor(launcher, suggested ?? preferences.Placement, gameScreen?.Bounds);
         placementEditor = editor;
         void CloseWithLauncher(object? sender, EventArgs args)
         {
@@ -158,7 +239,7 @@ internal sealed class BearingLayer : IDisposable
                 launcher.WindowState = previousState;
             if (editor.Locked)
             {
-                preferences.Placement = editor.Placement;
+                preferences.CommitPlacement(editor.Placement);
                 Persist("已锁定方位标记的位置和大小。");
             }
             ShowMarker();
@@ -340,8 +421,8 @@ internal sealed class BearingLayer : IDisposable
     private void ShowMarker()
     {
         if (disposed) return;
-        if (IsPlacingMarker || !eligible || player is not { Visible: true } source || sample is not { } media || source.Video != video ||
-            !(arrowEnabled && arrow is not null || viewEnabled && view is not null))
+        var (facing, cone) = ActiveReadings();
+        if (LanHost || samplingGame || hidden || IsPlacingMarker || (facing is null && cone is null))
         {
             if (marker is null) return;
             if (marker.IsVisible) marker.HideMarker();
@@ -353,7 +434,7 @@ internal sealed class BearingLayer : IDisposable
         try
         {
             marker ??= new BearingMarker();
-            marker.Draw(preferences.Placement, arrowEnabled ? arrow : null, viewEnabled ? view : null, animate: Playing(source, media));
+            marker.Draw(preferences.Placement, facing, cone, animate: LanClient || Playing(player!, sample!));
         }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException)
         {
