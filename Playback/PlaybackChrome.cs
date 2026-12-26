@@ -71,7 +71,7 @@ internal sealed class PlaybackChrome : IDisposable
         dot.Children.Add(new Ellipse { Fill = ColorBrush(0x49B2FC, 46), Width = 13, Height = 13, Margin = new(-3) });
         dot.Children.Add(new Ellipse { Fill = Accent, Width = 7, Height = 7 });
         brand.Children.Add(dot);
-        brandName = Text("跟跑助手", 12, Subtle, new(7, 0, 0, 0));
+        brandName = Text("GIFA", 12, Subtle, new(7, 0, 0, 0));
         brandName.FontWeight = FontWeights.SemiBold;
         brand.Children.Add(brandName);
         Add(title, brand);
@@ -149,7 +149,7 @@ internal sealed class PlaybackChrome : IDisposable
             Child = Icon(VideoIcon, 22, strokeWidth: 1.6, color: Accent)
         };
         stage.Children.Add(videoGlyph);
-        stageMessage = Text("粘贴一个 B 站攻略视频链接", 13, Foreground, new(0, 6, 0, 0));
+        stageMessage = Text("粘贴一个 B 站视频链接", 13, Foreground, new(0, 6, 0, 0));
         stageHint = Text("支持 BV 号、av 号、b23.tv 短链、带分 P 的链接", 11, ColorBrush(0x8E919E), new(0, 6, 0, 0));
         stageHint.TextWrapping = stageMessage.TextWrapping = TextWrapping.Wrap;
         stageHint.TextAlignment = stageMessage.TextAlignment = TextAlignment.Center;

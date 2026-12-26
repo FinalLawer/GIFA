@@ -44,7 +44,7 @@
                 <TextBlock Text="关闭启动器" FontWeight="SemiBold" FontSize="16" />
             </DockPanel>
             <StackPanel Margin="16,10,16,14">
-                <TextBlock Text="关闭程序会停止跟跑；隐藏到托盘会保留播放浮窗和快捷键。" TextWrapping="Wrap"
+                <TextBlock Text="退出程序会关闭视频浮窗。隐藏到托盘会保留视频播放和快捷键。" TextWrapping="Wrap"
                            Foreground="{DynamicResource SecondaryTextBrush}" LineHeight="20" />
                 <CheckBox x:Name="RememberChoice" Content="不再提醒，记住本次选择" Style="{StaticResource RememberCheckBox}"
                           HorizontalAlignment="Left" Margin="0,13,0,0" />

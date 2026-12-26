@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:Gifa.UI" xmlns:core="clr-namespace:Gifa.Core"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="原神跟跑助手 · 启动器" Width="1280" Height="720" MinWidth="800" MinHeight="450"
+        Title="GIFA · 启动器" Width="1280" Height="720" MinWidth="800" MinHeight="450"
         WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize"
         Background="{DynamicResource ChromeBrush}" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"
         FontSize="13" UseLayoutRounding="True" SnapsToDevicePixels="True">
@@ -158,7 +158,7 @@
                 <Grid x:Name="RailHead" DockPanel.Dock="Top">
                     <Grid.RowDefinitions><RowDefinition Height="40" /><RowDefinition x:Name="SidebarToggleRow" Height="32" /></Grid.RowDefinitions>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                    <StackPanel x:Name="Brand" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="原神跟跑助手 · GIFA">
+                    <StackPanel x:Name="Brand" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="GIFA">
                         <Image x:Name="BrandMark" Source="Assets/brand-mark.png" Width="24" Height="24" RenderOptions.BitmapScalingMode="HighQuality" />
                         <TextBlock x:Name="BrandText" Text="GIFA" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
                     </StackPanel>
@@ -169,9 +169,9 @@
                 </Grid>
                 <DockPanel x:Name="SideList" Margin="7,8,7,6" LastChildFill="False">
                     <StackPanel DockPanel.Dock="Top">
-                        <TextBlock Text="跟跑" Style="{StaticResource NavCaption}" />
-                        <RadioButton x:Name="GuideNavigation" Tag="guides" Content="攻略队列" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="攻略队列" Checked="PageSelected" />
-                        <TextBlock Text="跟跑设置" Style="{StaticResource NavCaption}" Margin="8,8,0,2" />
+                        <TextBlock Text="视频" Style="{StaticResource NavCaption}" />
+                        <RadioButton x:Name="GuideNavigation" Tag="guides" Content="视频队列" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="视频队列" Checked="PageSelected" />
+                        <TextBlock Text="播放工具" Style="{StaticResource NavCaption}" Margin="8,8,0,2" />
                         <RadioButton x:Name="BearingNavigation" Tag="bearing" Content="方位标定" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="方位标定" Checked="PageSelected" />
                         <RadioButton Tag="player" Content="浮窗设置" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="浮窗设置" Checked="PageSelected" />
                         <RadioButton x:Name="ShortcutsNavigation" Tag="shortcuts" Content="快捷键" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="快捷键" Checked="PageSelected" />
@@ -206,7 +206,7 @@
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="18,0,0,0">
                                 <ui:LineIcon x:Name="PageIcon" Symbol="guides" Width="16" Height="16" Margin="0,0,8,0" Foreground="{DynamicResource MutedBrush}" />
-                                <TextBlock x:Name="PageTitle" Text="攻略队列" FontSize="14" FontWeight="SemiBold" />
+                                <TextBlock x:Name="PageTitle" Text="视频队列" FontSize="14" FontWeight="SemiBold" />
                             </StackPanel>
                         </DockPanel>
                     </Border>
@@ -230,11 +230,11 @@
                                         <DockPanel x:Name="QueueToolbar" LastChildFill="True">
                                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0" VerticalAlignment="Center">
                                                 <Grid x:Name="SearchField" Width="192" Margin="0,0,8,0">
-                                                    <TextBox x:Name="SearchGuide" Style="{StaticResource SearchTextBox}" Tag="标题 / BV 号" AutomationProperties.Name="搜索攻略标题或 BV 号" TextChanged="SearchChanged" />
+                                                    <TextBox x:Name="SearchGuide" Style="{StaticResource SearchTextBox}" Tag="标题 / BV 号" AutomationProperties.Name="搜索视频标题或 BV 号" TextChanged="SearchChanged" />
                                                     <ui:LineIcon Symbol="search" Width="14" Height="14" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,0,0" IsHitTestVisible="False" />
                                                 </Grid>
-                                                <Button x:Name="AddGuideButton" Style="{StaticResource PrimaryButton}" Height="29" MinHeight="29" Padding="9,0" Margin="0" Click="AddClicked" AutomationProperties.Name="添加攻略">
-                                                    <StackPanel Orientation="Horizontal"><ui:LineIcon Symbol="plus" Width="15" Height="15" /><TextBlock Text="添加攻略" Foreground="{DynamicResource AccentTextBrush}" Margin="5,0,0,0" /></StackPanel>
+                                                <Button x:Name="AddGuideButton" Style="{StaticResource PrimaryButton}" Height="29" MinHeight="29" Padding="9,0" Margin="0" Click="AddClicked" AutomationProperties.Name="添加视频">
+                                                    <StackPanel Orientation="Horizontal"><ui:LineIcon Symbol="plus" Width="15" Height="15" /><TextBlock Text="添加视频" Foreground="{DynamicResource AccentTextBrush}" Margin="5,0,0,0" /></StackPanel>
                                                 </Button>
                                             </StackPanel>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -248,14 +248,14 @@
                                     <Border Grid.Row="1" BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="0,0,0,1" Padding="17,0">
                                         <Grid>
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="72" /><ColumnDefinition Width="88" /></Grid.ColumnDefinitions>
-                                            <TextBlock Text="攻略" Style="{StaticResource Tip}" FontSize="11.5" VerticalAlignment="Center" />
+                                            <TextBlock Text="视频" Style="{StaticResource Tip}" FontSize="11.5" VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="1" Text="分 P" Style="{StaticResource Tip}" FontSize="11.5" VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="2" Text="观看进度" Style="{StaticResource Tip}" FontSize="11.5" VerticalAlignment="Center" HorizontalAlignment="Right" />
                                         </Grid>
                                     </Border>
                                     <Grid x:Name="QueueListRegion" Grid.Row="2">
                                         <ListBox x:Name="GuideList" BorderThickness="0" Padding="0" ItemContainerStyle="{StaticResource GuideItem}" Background="Transparent"
-                                                 AutomationProperties.Name="攻略列表" SelectionChanged="GuideSelected" MouseDoubleClick="GuideDoubleClicked" KeyDown="GuideListKeyDown"
+                                                 AutomationProperties.Name="视频列表" SelectionChanged="GuideSelected" MouseDoubleClick="GuideDoubleClicked" KeyDown="GuideListKeyDown"
                                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
                                             <ListBox.GroupStyle><GroupStyle>
                                                 <GroupStyle.HeaderTemplate><DataTemplate>
@@ -274,17 +274,17 @@
                                                 </Grid>
                                             </DataTemplate></ListBox.ItemTemplate>
                                         </ListBox>
-                                        <TextBlock x:Name="EmptyQueueTitle" Text="还没有攻略。添加 B 站视频开始跟跑。" Style="{StaticResource Tip}"
+                                        <TextBlock x:Name="EmptyQueueTitle" Text="队列为空。添加 B 站视频开始观看。" Style="{StaticResource Tip}"
                                                    Margin="17" VerticalAlignment="Top" IsHitTestVisible="False" AutomationProperties.LiveSetting="Polite" />
                                     </Grid>
                                     <Border Grid.Row="3" BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="0,1,0,0" Padding="17,5" MinHeight="37">
                                         <DockPanel LastChildFill="True">
                                             <Button x:Name="ResumeLast" DockPanel.Dock="Left" Click="ResumeLastClicked" Margin="0,0,7,0" Height="29" MinHeight="29" Content="继续上次播放" Visibility="Collapsed" />
-                                            <Expander Header="跟跑提示" Style="{StaticResource HelpExpander}" HorizontalAlignment="Right">
+                                            <Expander Header="使用提示" Style="{StaticResource HelpExpander}" HorizontalAlignment="Right">
                                                 <StackPanel>
                                                     <WrapPanel VerticalAlignment="Center"><TextBlock x:Name="QuickKeys" VerticalAlignment="Center" Style="{StaticResource Tip}" />
                                                         <Button Style="{StaticResource QuietButton}" Content="修改快捷键" Click="ShowShortcutsClicked" Margin="5,0,0,0" Height="24" MinHeight="24" /></WrapPanel>
-                                                    <TextBlock Style="{StaticResource Tip}" Text="游戏里看不到浮窗？在原神的「设置 → 图像 → 显示模式」选择「窗口化」或「无边框」。" />
+                                                    <TextBlock Style="{StaticResource Tip}" Text="游戏里看不到浮窗？试着将游戏的显示模式改为窗口化或无边框窗口。" />
                                                 </StackPanel>
                                             </Expander>
                                         </DockPanel>
@@ -296,7 +296,7 @@
                                             <TextBlock Text="详情" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                                         </Border>
                                         <Grid>
-                                            <TextBlock x:Name="EmptyDetails" Text="选择一条攻略查看详情。" Style="{StaticResource Tip}" Margin="16,17,16,0" VerticalAlignment="Top" />
+                                            <TextBlock x:Name="EmptyDetails" Text="选择一个视频查看详情。" Style="{StaticResource Tip}" Margin="16,17,16,0" VerticalAlignment="Top" />
                                             <ScrollViewer x:Name="PopulatedDetails" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
                                                 <StackPanel Margin="16,14,16,18">
                                                     <TextBlock x:Name="GuideTitle" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
@@ -327,8 +327,8 @@
                                                     <Grid Margin="0,16,0,0">
                                                         <Button x:Name="RemoveGuide" Style="{StaticResource DangerButton}" Content="移除" Click="RemoveClicked" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0" Height="29" MinHeight="29" Padding="8,0" />
                                                         <WrapPanel Margin="0,0,44,0">
-                                                            <Button x:Name="PlayCurrent" Style="{StaticResource PrimaryButton}" Height="29" MinHeight="29" Padding="9,0" Click="PlayCurrentClicked" AutomationProperties.Name="播放攻略">
-                                                                <StackPanel Orientation="Horizontal"><ui:LineIcon Symbol="play" Width="15" Height="15" /><TextBlock x:Name="PlayActionText" Text="播放攻略" Foreground="{DynamicResource AccentTextBrush}" Margin="4,0,0,0" /></StackPanel>
+                                                            <Button x:Name="PlayCurrent" Style="{StaticResource PrimaryButton}" Height="29" MinHeight="29" Padding="9,0" Click="PlayCurrentClicked" AutomationProperties.Name="播放视频">
+                                                                <StackPanel Orientation="Horizontal"><ui:LineIcon Symbol="play" Width="15" Height="15" /><TextBlock x:Name="PlayActionText" Text="播放视频" Foreground="{DynamicResource AccentTextBrush}" Margin="4,0,0,0" /></StackPanel>
                                                             </Button>
                                                             <Button x:Name="CompleteGuide" Style="{StaticResource CompactButton}" Click="CompleteClicked" AutomationProperties.Name="标记看完">
                                                                 <StackPanel Orientation="Horizontal"><ui:LineIcon Symbol="check" Width="15" Height="15" /><TextBlock x:Name="CompleteActionText" Text="标记看完" Margin="4,0,0,0" /></StackPanel>
@@ -374,10 +374,10 @@
                                             </DockPanel>
                                         </Border>
                                         <CheckBox x:Name="Pin" Tag="pin" Style="{StaticResource SettingSwitch}" Click="PlaybackPreferenceChanged" AutomationProperties.Name="窗口置顶">
-                                            <StackPanel><TextBlock Text="窗口置顶" FontWeight="SemiBold" /><TextBlock Text="浮窗保持在游戏上方。" Style="{StaticResource Tip}" Margin="0,2,0,0" /></StackPanel>
+                                            <StackPanel><TextBlock Text="窗口置顶" FontWeight="SemiBold" /><TextBlock Text="浮窗保持在其他窗口上方。" Style="{StaticResource Tip}" Margin="0,2,0,0" /></StackPanel>
                                         </CheckBox>
                                         <CheckBox x:Name="Pass" Tag="cursor" Style="{StaticResource SettingSwitch}" Click="PassClicked" AutomationProperties.Name="鼠标穿透">
-                                            <StackPanel><TextBlock Text="鼠标穿透" FontWeight="SemiBold" /><TextBlock Text="让鼠标点击直接落到游戏里。" Style="{StaticResource Tip}" Margin="0,2,0,0" /></StackPanel>
+                                            <StackPanel><TextBlock Text="鼠标穿透" FontWeight="SemiBold" /><TextBlock Text="让鼠标直接操作浮窗下方的窗口。" Style="{StaticResource Tip}" Margin="0,2,0,0" /></StackPanel>
                                         </CheckBox>
                                     </StackPanel>
                                 </GroupBox>
@@ -436,7 +436,7 @@
                                             </DataTemplate></ItemsControl.ItemTemplate>
                                         </ItemsControl>
                                         <Expander Header="快捷键和游戏按键冲突时" Style="{StaticResource HelpExpander}" Margin="0,8,0,0">
-                                            <TextBlock Text="单键、侧键和两个倍速动作会同时传给游戏。可以换成游戏里较少用的键。其他组合键由助手独占。" Style="{StaticResource Tip}" />
+                                            <TextBlock Text="单键、侧键和两个倍速动作会同时传给游戏。可以换成游戏里较少用的键。其他组合键由 GIFA 独占。" Style="{StaticResource Tip}" />
                                         </Expander>
                                     </StackPanel>
                                 </GroupBox>
@@ -477,7 +477,7 @@
             <Border x:Name="GuideDialog" Width="450" VerticalAlignment="Center" HorizontalAlignment="Center" CornerRadius="9"
                     Background="{DynamicResource DialogBrush}" BorderBrush="{DynamicResource StrongBorderBrush}" BorderThickness="1" KeyboardNavigation.TabNavigation="Cycle">
                 <StackPanel>
-                    <TextBlock Text="添加攻略" FontWeight="SemiBold" FontSize="16" Margin="16,13,16,0" />
+                    <TextBlock Text="添加视频" FontWeight="SemiBold" FontSize="16" Margin="16,13,16,0" />
                     <StackPanel Margin="16,12,16,15">
                         <TextBlock Text="B 站视频链接" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,6" />
                         <Grid>
@@ -491,7 +491,7 @@
                         <DockPanel>
                             <Button x:Name="CancelGuideButton" DockPanel.Dock="Left" Content="取消" Style="{StaticResource QuietButton}" Click="CancelAddClicked" Margin="0" />
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <Button x:Name="SubmitGuideButton" Content="添加攻略" Style="{StaticResource PrimaryButton}" Click="SubmitAddClicked" />
+                                <Button x:Name="SubmitGuideButton" Content="添加视频" Style="{StaticResource PrimaryButton}" Click="SubmitAddClicked" />
                                 <Button x:Name="AddPlayButton" Content="添加并播放" Click="AddPlayClicked" Margin="0" />
                             </StackPanel>
                         </DockPanel>

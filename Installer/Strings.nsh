@@ -1,5 +1,5 @@
-LangString WelcomeText ${LANG_ENGLISH} "This wizard installs ${PRODUCT_TITLE} for the current Windows user. It does not change the separate 原神跟跑助手 (Electron) edition or your existing settings.$\r$\n$\r$\nYou can select the program folder during setup."
-LangString WelcomeText ${LANG_SIMPCHINESE} "此向导仅为当前 Windows 用户安装 ${PRODUCT_TITLE}。安装不会修改原神跟跑助手（Electron 版）或现有配置。$\r$\n$\r$\n你可以在安装时选择程序目录。"
+LangString WelcomeText ${LANG_ENGLISH} "This wizard installs ${PRODUCT_TITLE} for the current Windows user. Your existing GIFA settings will be kept.$\r$\n$\r$\nYou can select the program folder during setup."
+LangString WelcomeText ${LANG_SIMPCHINESE} "此向导将为当前 Windows 用户安装 ${PRODUCT_TITLE}。已有的 GIFA 设置会保留。$\r$\n$\r$\n你可以在安装时选择程序目录。"
 LangString DirectoryText ${LANG_ENGLISH} "Choose a new or empty folder on a writable local drive. An upgrade must use the existing installation folder."
 LangString DirectoryText ${LANG_SIMPCHINESE} "请选择可写的本地新目录或空目录。升级时请使用已安装的程序目录。"
 LangString CoreSection ${LANG_ENGLISH} "${PRODUCT_TITLE} and Start Menu shortcuts"

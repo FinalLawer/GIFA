@@ -46,7 +46,7 @@ internal sealed class BearingSettingsPanel : StackPanel
         this.settings = settings;
         this.preferences = preferences;
 
-        Children.Add(SettingsRows.Heading("攻略里的小地图", SettingsIcon.Target));
+        Children.Add(SettingsRows.Heading("视频里的小地图", SettingsIcon.Target));
         var picker = new WrapPanel();
         var pickerLabel = SettingsRows.Text("视频布局");
         pickerLabel.FontWeight = FontWeights.Medium;

@@ -106,7 +106,7 @@ internal sealed class NativeVideoWindow : IDisposable
             }
         }
         var style = unchecked((uint)(Popup | ResizeFrame | SystemMenu | MinimizeBox | ClipChildren));
-        Handle = CreateWindowEx(0, ClassName, "GIFA · 跟跑浮窗", style, left, top,
+        Handle = CreateWindowEx(0, ClassName, "GIFA · 视频浮窗", style, left, top,
             width, height, IntPtr.Zero, IntPtr.Zero, module, IntPtr.Zero);
         if (Handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastPInvokeError());
         Instances.Add(Handle, this);
@@ -151,7 +151,7 @@ internal sealed class NativeVideoWindow : IDisposable
 
     public void SetTitle(string title)
     {
-        if (!closed) SetWindowText(Handle, string.IsNullOrWhiteSpace(title) ? "GIFA · 跟跑浮窗" : title + " · GIFA");
+        if (!closed) SetWindowText(Handle, string.IsNullOrWhiteSpace(title) ? "GIFA · 视频浮窗" : title + " · GIFA");
     }
 
     public void SetPinned(bool value)

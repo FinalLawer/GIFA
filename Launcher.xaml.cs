@@ -58,7 +58,7 @@ public partial class Launcher : Window
     internal bool SuppressesHotkeys => closeRequestPending || IsActive && (recording != null || IsAddingGuide || Keyboard.FocusedElement is TextBoxBase);
     internal void Status(string text)
     {
-        if (IsAddingGuide || string.IsNullOrWhiteSpace(text) || text == "选择攻略后开始跟跑" || !IsLoaded) return;
+        if (IsAddingGuide || string.IsNullOrWhiteSpace(text) || text == DesktopSession.ReadyStatus || !IsLoaded) return;
         Banner.Text = text;
         ToastBox.Visibility = Visibility.Visible;
         toastTimer.Stop();
@@ -97,7 +97,7 @@ public partial class Launcher : Window
     {
         if (sender is not RadioButton { Tag: string page } || GuidePage is null) return;
         EndRecording();
-        PageTitle.Text = page switch { "bearing" => "方位标定", "player" => "浮窗设置", "shortcuts" => "快捷键", "settings" => "设置", _ => "攻略队列" };
+        PageTitle.Text = page switch { "bearing" => "方位标定", "player" => "浮窗设置", "shortcuts" => "快捷键", "settings" => "设置", _ => "视频队列" };
         PageIcon.Symbol = page;
         GuidePage.Visibility = PageVisibility("guides");
         BearingPage.Visibility = PageVisibility("bearing");

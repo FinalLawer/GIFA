@@ -17,7 +17,7 @@
     <Nullable>enable</Nullable>
     <Version>0.3.0</Version>
     <Product>GIFA</Product>
-    <Description>原神跟跑助手</Description>
+    <Description>GIFA 视频浮窗</Description>
     <DefaultItemExcludes>$(DefaultItemExcludes);Tests\**;Tools\**;output\**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>

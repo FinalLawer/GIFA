@@ -81,8 +81,8 @@ public partial class Launcher
         }
         finally { rebuildingGuides = false; }
         EmptyQueueTitle.Visibility = visible.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyQueueTitle.Text = host.Settings.Guides.Count == 0 ? "还没有攻略。添加 B 站视频开始跟跑。"
-            : !string.IsNullOrWhiteSpace(SearchGuide.Text) ? "没有找到匹配的攻略。" : "这个分组还没有攻略。";
+        EmptyQueueTitle.Text = host.Settings.Guides.Count == 0 ? "队列为空。添加 B 站视频开始观看。"
+            : !string.IsNullOrWhiteSpace(SearchGuide.Text) ? "没有找到匹配的视频。" : "这个分组还没有视频。";
         ResumeLast.Visibility = BiliAddress.NormalizeId(host.Settings.LastVideoId) is { } last && GuideQueue.Find(host.Settings, last) is null
             ? Visibility.Visible : Visibility.Collapsed;
         RefreshSelectedDetail();
@@ -140,7 +140,7 @@ public partial class Launcher
         var label = choice?.Label;
         var separator = label?.IndexOf(" · ", StringComparison.Ordinal) ?? -1;
         PartTitle.Text = separator >= 0 ? label![(separator + 3)..] : !differentPart && !string.IsNullOrWhiteSpace(guide.PartTitle) ? guide.PartTitle : "—";
-        PlayActionText.Text = differentPart ? $"播放 P{choice!.Number}" : guide.Completed ? "重新播放" : guide.UpdatedAt != default ? "继续观看" : "播放攻略";
+        PlayActionText.Text = differentPart ? $"播放 P{choice!.Number}" : guide.Completed ? "重新播放" : guide.UpdatedAt != default ? "继续观看" : "播放视频";
         AutomationProperties.SetName(PlayCurrent, PlayActionText.Text);
     }
 
@@ -308,6 +308,6 @@ public partial class Launcher
         GuideQueue.Remove(host.Settings, guide.Id);
         host.SaveSoon();
         RefreshQueue();
-        Status("已从攻略队列移除。");
+        Status("已从视频队列移除。");
     }
 }

@@ -24,7 +24,8 @@ internal sealed partial class DesktopSession : IDisposable
     private readonly Forms.NotifyIcon? tray;
     private Launcher? launcher;
     private BrowserPlayer? player;
-    private string status = "选择攻略后开始跟跑";
+    internal const string ReadyStatus = "选择视频后开始播放";
+    private string status = ReadyStatus;
     private bool exiting;
     private bool disposed;
     private long playRequest;
@@ -60,13 +61,13 @@ internal sealed partial class DesktopSession : IDisposable
             shortcuts = new ShortcutService((action, phase) => _ = RunActionAsync(action, phase),
                 () => launcher?.SuppressesHotkeys == true || player?.IsEditingChrome == true || bearings?.IsPlacingMarker == true || LoginBrowser != null);
             ShortcutConflicts = shortcuts.SetBindings(Settings.Shortcuts).Conflicts;
-            tray = new Forms.NotifyIcon { Text = "原神跟跑助手", Visible = false };
+            tray = new Forms.NotifyIcon { Text = "GIFA", Visible = false };
             using var icon = new System.Drawing.Icon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico"));
             tray.Icon = (System.Drawing.Icon)icon.Clone();
             tray.ContextMenuStrip = new Forms.ContextMenuStrip();
             tray.ContextMenuStrip.Items.Add("打开启动器", null, (_, _) => ShowLauncher());
             tray.ContextMenuStrip.Items.Add("显示 / 隐藏浮窗", null, (_, _) => _ = RunActionAsync(PlayerAction.ToggleVisible));
-            tray.ContextMenuStrip.Items.Add("停止跟跑", null, (_, _) => StopPlayer());
+            tray.ContextMenuStrip.Items.Add("关闭视频浮窗", null, (_, _) => StopPlayer());
             tray.ContextMenuStrip.Items.Add("退出 GIFA", null, (_, _) => Exit());
             tray.DoubleClick += (_, _) => ShowLauncher();
             tray.Visible = true;
@@ -141,7 +142,7 @@ internal sealed partial class DesktopSession : IDisposable
         SaveSoon();
         launcher?.RefreshQueue(guide.Id);
         if (play) await PlayAsync(new BiliVideo(guide.Id, address.Part), data);
-        else Status("已加入攻略队列。");
+        else Status("已加入视频队列。");
         return true;
     }
 
@@ -272,7 +273,7 @@ internal sealed partial class DesktopSession : IDisposable
         if (player?.Bounds is { } bounds) Settings.PlayerBounds = bounds;
         player?.Dispose();
     }
-    internal void ShowPlayer() { if (player is { } active) active.Show(); else Status("请先打开一条攻略。"); }
+    internal void ShowPlayer() { if (player is { } active) active.Show(); else Status("请先打开一个视频。"); }
 
     internal async Task RunActionAsync(PlayerAction action, InputPhase phase = InputPhase.Pressed, bool gamepad = false)
     {
