@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Gifa.Input;
+using Forms = System.Windows.Forms;
 
 namespace Gifa.Gamepad;
 
@@ -14,7 +15,6 @@ internal sealed class GamepadDisc : Window
     private const long Transparent = 0x20, ToolWindow = 0x80, NoActivate = 0x08000000;
     private const uint PlaceFlags = 0x0010 | 0x0200;
     private readonly DiscDrawing drawing = new();
-    private nint placementAnchor;
     private Placement? placement;
 
     internal GamepadDisc()
@@ -41,34 +41,30 @@ internal sealed class GamepadDisc : Window
         };
     }
 
-    internal bool Present(nint anchor, GamepadBindings bindings, int? highlight)
+    internal bool Present(GamepadBindings bindings, int? highlight)
     {
         drawing.Update(bindings, highlight);
-        if (IsVisible) return placementAnchor == anchor || Reposition(anchor);
-        if (!Reposition(anchor)) return false;
+        if (IsVisible) return true;
+        if (!Reposition()) return false;
         Show();
         placement = null;
-        return Reposition(anchor);
+        return Reposition();
     }
 
-    internal bool Reposition(nint anchor)
+    internal bool Reposition()
     {
-        if (anchor == 0 || !GetWindowRect(anchor, out var player)) return false;
-        var monitor = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (!GetMonitorInfo(MonitorFromWindow(anchor, 2), ref monitor)) return false;
-        var work = monitor.Work;
-        var dpi = GetDpiForWindow(anchor);
+        if (Forms.Screen.PrimaryScreen?.WorkingArea is not { } work) return false;
+        var dpi = GetDpiForSystem();
         var size = Math.Min((int)Math.Round(Diameter * (dpi == 0 ? 96 : dpi) / 96d),
-            Math.Min(work.Right - work.Left, work.Bottom - work.Top));
+            Math.Min(work.Width, work.Height));
         if (size <= 0) return false;
         var target = new Placement(
-            Math.Clamp(player.Left + (player.Right - player.Left - size) / 2, work.Left, work.Right - size),
-            Math.Clamp(player.Top + (player.Bottom - player.Top - size) / 2, work.Top, work.Bottom - size), size);
-        if (placement == target && placementAnchor == anchor) return true;
+            work.Left + (work.Width - size) / 2,
+            work.Top + (work.Height - size) / 2, size);
+        if (placement == target) return true;
         var handle = new WindowInteropHelper(this).EnsureHandle();
         if (!SetWindowPos(handle, new IntPtr(-1), target.Left, target.Top, target.Size, target.Size, PlaceFlags)) return false;
         placement = target;
-        placementAnchor = anchor;
         return true;
     }
 
@@ -76,7 +72,6 @@ internal sealed class GamepadDisc : Window
     {
         if (IsVisible) Hide();
         placement = null;
-        placementAnchor = 0;
     }
 
     private static nint WindowMessage(nint handle, int message, nint wParam, nint lParam, ref bool handled)
@@ -91,24 +86,12 @@ internal sealed class GamepadDisc : Window
 
     private readonly record struct Placement(int Left, int Top, int Size);
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativeRect { public int Left, Top, Right, Bottom; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MonitorInfo { public int Size; public NativeRect Monitor, Work; public uint Flags; }
-
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern nint GetWindowLongPtr(nint window, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern nint SetWindowLongPtr(nint window, int index, nint value);
     [DllImport("user32.dll", ExactSpelling = true)]
-    private static extern bool GetWindowRect(nint window, out NativeRect rect);
-    [DllImport("user32.dll", ExactSpelling = true)]
-    private static extern uint GetDpiForWindow(nint window);
-    [DllImport("user32.dll", ExactSpelling = true)]
-    private static extern nint MonitorFromWindow(nint window, uint flags);
-    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
-    private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+    private static extern uint GetDpiForSystem();
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern bool SetWindowPos(nint window, nint after, int left, int top, int width, int height, uint flags);
 
