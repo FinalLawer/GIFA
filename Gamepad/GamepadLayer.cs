@@ -29,7 +29,6 @@ internal sealed class GamepadLayer : IDisposable
     private WeakReference<TextBlock>? statusView;
     private BrowserPlayer? player;
     private GamepadDisc? disc;
-    private nint playerHandle;
     private PollerStatus pollerStatus = PollerStatus.Connecting;
     private CancellationTokenSource? workerStop;
     private Task worker = Task.CompletedTask;
@@ -151,10 +150,8 @@ internal sealed class GamepadLayer : IDisposable
     {
         dispatcher.VerifyAccess();
         if (disposed) return;
-        var next = player is { Visible: true } ? player.Handle : 0;
-        if (!ReferenceEquals(this.player, player) || next != playerHandle) CancelSession();
+        if (!ReferenceEquals(this.player, player)) CancelSession();
         this.player = player;
-        playerHandle = next;
         if (!settings.EnableGamepad)
         {
             StopPoller();
@@ -165,7 +162,8 @@ internal sealed class GamepadLayer : IDisposable
         else if (disc is { IsVisible: true } visible && !TryPlace(visible, null, repositionOnly: true)) CancelSession();
     }
 
-    private bool CanUseGamepad() => !disposed && settings.EnableGamepad && playerHandle != 0 && player is { Visible: true } &&
+    // A hidden player still accepts actions, including ToggleVisible.
+    private bool CanUseGamepad() => !disposed && settings.EnableGamepad && player is { } active && active.Handle != 0 &&
         !locked && !suspended && (SuppressInput?.Invoke() != true) &&
         Keyboard.FocusedElement is not (TextBoxBase or PasswordBox);
 
@@ -393,6 +391,5 @@ internal sealed class GamepadLayer : IDisposable
         disposed = true;
         StopPoller();
         player = null;
-        playerHandle = 0;
     }
 }
