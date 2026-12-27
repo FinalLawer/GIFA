@@ -8,6 +8,7 @@ public sealed class LineIcon : FrameworkElement
 {
     private static readonly IReadOnlyDictionary<string, Geometry> Shapes = new Dictionary<string, Geometry>(StringComparer.Ordinal)
     {
+        ["pad"] = Combine(Lines("M9 6H15Q20 4 21 12L22 17Q22 22 16 16H8Q2 22 2 17L3 12Q4 4 9 6Z M6 11H10 M8 9V13"), Circle(16,12,0.65),Circle(18,10,0.65)),
         ["guides"] = Lines("M3 8L12 3 21 8 12 13Z M3 12L12 17 21 12 M3 16L12 21 21 16"),
         ["bearing"] = Combine(Circle(12, 12, 9), Lines("M15.6 8.4L13.5 13.5 8.4 15.6 10.5 10.5Z")),
         ["player"] = Combine(new RectangleGeometry(new Rect(3, 4.5, 18, 15), 2, 2), Lines("M3 9.5H21 M7 7H7.1 M9.5 7H9.6")),

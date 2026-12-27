@@ -85,11 +85,11 @@ internal sealed class BearingMarker : Window
         };
     }
 
-    internal void Draw(MarkerPlacement placement, BearingReading? arrow, BearingReading? view, bool animate = false)
+    internal void Draw(MarkerPlacement placement, BearingReading? arrow, BearingReading? view, bool animate = false, Vector? guideOffset = null)
     {
         if (handle == IntPtr.Zero) new WindowInteropHelper(this).EnsureHandle();
         if (!safe) throw new Win32Exception(placing ? "无法启用方位标记的拖动。" : "无法启用方位标记的鼠标穿透。");
-        drawing.Draw(arrow, view, animate && !placing);
+        drawing.Draw(arrow, view, animate && !placing, guideOffset);
         var move = applied != placement;
         applied = placement;
         if (!IsVisible)
@@ -208,8 +208,10 @@ internal sealed class BearingMarker : Window
         private bool rendering;
         private long lastRenderAt;
 
-        internal void Draw(BearingReading? nextArrow, BearingReading? nextView, bool animate)
+        private Vector? offset;
+        internal void Draw(BearingReading? nextArrow, BearingReading? nextView, bool animate, Vector? guideOffset = null)
         {
+            if (offset != guideOffset) { offset = guideOffset; InvalidateVisual(); }
             var before = (arrow.Shown?.Degrees, view.Shown);
             arrow.SetTarget(nextArrow, animate);
             view.SetTarget(nextView, animate);
@@ -249,6 +251,22 @@ internal sealed class BearingMarker : Window
             if (artwork is null || artwork.Radius != radius) artwork = new BearingArtwork(radius);
             var sample = preview ? new BearingReading(90, 1) : (BearingReading?)null;
             artwork.Render(context, new Point(ActualWidth / 2, ActualHeight / 2), arrow.Shown ?? sample, view.Shown ?? sample, preview);
+            if (offset is not Vector shift) return;
+            var center = new Point(ActualWidth/2,ActualHeight/2);
+            var gold = new Pen(Brushes.Gold,2);
+            var border = new Pen(Brushes.Black,4);
+            if (shift.Length <= 4)
+            {
+                double r=Math.Max(10,radius*.18);
+                context.DrawEllipse(null,border,center,r,r);
+                context.DrawEllipse(null,gold,center,r,r);
+                return;
+            }
+            var at = center + shift * (Math.Min(ActualWidth,ActualHeight)/(2.24*80));
+            var size = Math.Clamp(radius*.087,6.5,12);
+            context.PushTransform(new RotateTransform(45,at.X,at.Y));
+            context.DrawRectangle(Brushes.Gold,new Pen(Brushes.Black,1.75),new Rect(at.X-size*.75,at.Y-size*.75,size*1.5,size*1.5));
+            context.Pop();
         }
     }
 }

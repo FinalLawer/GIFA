@@ -38,6 +38,16 @@ public sealed class AppSettings
     public bool EnableBearing { get; set; }
     public bool EnableViewBearing { get; set; }
     public bool ShowBearingLayoutPicker { get; set; } = true;
+    public bool EnableFollow { get; set; }
+    public string LanRole { get; set; } = "local";
+    public string LanAddress { get; set; } = "";
+    public string ScreenMode { get; set; } = "single";
+    public string GameScreen { get; set; } = "";
+    public string VideoScreen { get; set; } = "";
+    public bool HideOnGameExit { get; set; }
+    public bool GameOnlyHotkeys { get; set; }
+    public int ForwardSeconds { get; set; } = 5;
+    public int BackSeconds { get; set; } = 5;
     public bool EnableGamepad { get; set; }
     public bool EnableAutoStory { get; set; }
     internal const double MinimumDanmakuSpeed = .5;

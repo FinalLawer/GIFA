@@ -12,6 +12,8 @@ public sealed class ShortcutService : IDisposable
 
     private readonly Action<PlayerAction, InputPhase> _dispatch;
     private readonly Func<bool> _suppress;
+    private readonly Func<PlayerAction, bool>? _canRecover;
+    private bool _gameOnly;
     private readonly Dispatcher _dispatcher;
     private readonly HwndSource _source;
     private readonly DispatcherTimer _holdWatchdog;
@@ -32,12 +34,14 @@ public sealed class ShortcutService : IDisposable
     private static readonly IReadOnlyDictionary<string, string> EmptyBindings =
         new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(new Dictionary<string, string>());
 
-    public ShortcutService(Action<PlayerAction, InputPhase> dispatch, Func<bool> suppress)
+    public ShortcutService(Action<PlayerAction, InputPhase> dispatch, Func<bool> suppress,
+        Func<PlayerAction, bool>? canRecover = null)
     {
         ArgumentNullException.ThrowIfNull(dispatch);
         ArgumentNullException.ThrowIfNull(suppress);
         _dispatch = dispatch;
         _suppress = suppress;
+        _canRecover = canRecover;
         _dispatcher = Dispatcher.CurrentDispatcher;
         _keyboardProc = KeyboardHook;
         _mouseProc = MouseHook;
@@ -69,10 +73,13 @@ public sealed class ShortcutService : IDisposable
     public ShortcutBindingResult SetBindings(IReadOnlyDictionary<string, string> overrides) =>
         SetBindings(overrides, allowPartial: true);
 
-    public ShortcutBindingResult SetBindings(IReadOnlyDictionary<string, string> overrides, bool allowPartial)
+    public ShortcutBindingResult SetBindings(IReadOnlyDictionary<string, string> overrides, bool allowPartial) =>
+        SetBindings(overrides, allowPartial, _gameOnly);
+
+    public ShortcutBindingResult SetBindings(IReadOnlyDictionary<string, string> overrides, bool allowPartial, bool gameOnly)
     {
         VerifyAccess();
-        return Apply(ShortcutBindingParser.Prepare(overrides), _enabled, allowPartial);
+        return Apply(ShortcutBindingParser.Prepare(overrides, gameOnly), _enabled, allowPartial, gameOnly);
     }
 
     public ShortcutBindingResult SetEnabled(bool enabled) => SetEnabled(enabled, allowPartial: true);
@@ -80,7 +87,7 @@ public sealed class ShortcutService : IDisposable
     public ShortcutBindingResult SetEnabled(bool enabled, bool allowPartial)
     {
         VerifyAccess();
-        return Apply(_plan, enabled, allowPartial);
+        return Apply(_plan, enabled, allowPartial, _gameOnly);
     }
 
     public void CancelHolds()
@@ -89,7 +96,7 @@ public sealed class ShortcutService : IDisposable
         if (ClearHold()) Dispatch(PlayerAction.HoldRate, InputPhase.Released);
     }
 
-    private ShortcutBindingResult Apply(PreparedShortcuts plan, bool enabled, bool allowPartial)
+    private ShortcutBindingResult Apply(PreparedShortcuts plan, bool enabled, bool allowPartial, bool gameOnly)
     {
         var conflicts = plan.Conflicts.ToList();
         if (!allowPartial && conflicts.Count != 0) return Describe(false, conflicts);
@@ -144,6 +151,7 @@ public sealed class ShortcutService : IDisposable
         var release = ClearHold();
         _generation++;
         _enabled = enabled;
+        _gameOnly = gameOnly;
         UnregisterRemoved(_registered, registrations);
         _registered = registrations;
         _registeredById = registrations.Values.ToDictionary(registration => registration.Id);
@@ -287,10 +295,12 @@ public sealed class ShortcutService : IDisposable
     {
         var generation = _generation;
         var holdGeneration = _holdGeneration;
-        _dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => Deliver(edge, generation, holdGeneration)));
+        // Capture only the HWND in the hook. Resolve its process off the hook and reject stale presses.
+        var window = _gameOnly && edge.Phase == InputPhase.Pressed ? GameForeground.GetForegroundWindow() : 0;
+        _dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => Deliver(edge, generation, holdGeneration, window)));
     }
 
-    private void Deliver(ShortcutEdge edge, long generation, long holdGeneration)
+    private void Deliver(ShortcutEdge edge, long generation, long holdGeneration, nint window)
     {
         bool IsCurrent() => !_disposed && generation == _generation &&
             (edge.HoldId == 0 || holdGeneration == _holdGeneration);
@@ -303,7 +313,7 @@ public sealed class ShortcutService : IDisposable
         }
         else
         {
-            if (!CanProcessPress || IsSuppressed() || !IsCurrent()) return;
+            if (!CanProcessPress || IsSuppressed(edge.Action, window) || !IsCurrent()) return;
             if (edge.HoldId != 0)
             {
                 _deliveredHold = edge.HoldId;
@@ -326,16 +336,19 @@ public sealed class ShortcutService : IDisposable
     private void CheckPhysicalHold(object? sender, EventArgs args)
     {
         if (_deliveredHold == 0) return;
-        if (_passive.HoldWasLost(_deliveredHold, _isDown))
+        if ((_gameOnly && !GameForeground.IsActive()) || _passive.HoldWasLost(_deliveredHold, _isDown))
         {
             _passive.Reset(_isDown);
             CancelHolds();
         }
     }
 
-    private bool IsSuppressed()
+    private bool IsSuppressed(PlayerAction action, nint window)
     {
-        try { return _suppress(); }
+        try
+        {
+            return _suppress() || (_gameOnly && !GameForeground.AllowsPress(GameForeground.IsActive(window), action, _canRecover));
+        }
         catch (Exception error)
         {
             Trace.TraceError("GIFA shortcut suppression callback: {0}", error);

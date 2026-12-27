@@ -30,8 +30,8 @@ if (-not (Test-Path -LiteralPath $App -PathType Leaf) -or -not (Test-Path -Liter
 }
 foreach ($Item in Get-ChildItem -LiteralPath $Source -Recurse -Force) {
   if (($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-      $Item.Name -in @('data','WebView2','WebView2Profile','User Data','settings.json','bearing.json','.gifa-csharp-data','Cookies','Preferences','Local State') -or
-      $Item.Name -like '*.WebView2') {
+      $Item.Name -in @('data','WebView2','WebView2Profile','User Data','settings.json','bearing.json','.gifa-csharp-data','Cookies','Preferences','Local State','gamepad.json') -or
+      $Item.Name -like 'lan-v1.dat*' -or $Item.Name -like '*.WebView2') {
     throw 'Publish directory contains a link or a runtime profile and cannot be archived.'
   }
 }

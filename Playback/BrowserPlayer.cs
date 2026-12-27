@@ -10,7 +10,7 @@ namespace Gifa.Playback;
 
 internal sealed record VideoSample(string Kind, string Url, string Title, int Ready, double Position, double Duration,
     bool Playing, bool Ended, bool Seeking, double Volume, bool Muted, double Rate,
-    int Width, int Height, int Error, int Frames, int Dropped, string Subtitle);
+    int Width, int Height, int Error, int Frames, int Dropped, string Subtitle, long RateRevision = 0);
 
 internal sealed class BrowserPlayer : IDisposable
 {
@@ -36,12 +36,16 @@ internal sealed class BrowserPlayer : IDisposable
     private CoreWebView2Controller? controller;
     private bool disposed;
     private bool configured;
+    private bool recheckMedia;
     private bool autoplay;
     private bool keepPausedOnReady;
     private bool pass;
     private bool dimmed;
     private bool translucent;
     private double? hold;
+    private long rateRevision;
+    internal static bool CanSaveRate(VideoSample sample, double? held, long revision) =>
+        held is null && sample.Kind == "rate-selected" && sample.RateRevision == revision;
     private double resume;
     private long resumeAttemptAt;
     private long preparationAttemptAt;
@@ -50,6 +54,7 @@ internal sealed class BrowserPlayer : IDisposable
     private double aspect = 16d / 9;
     private BiliVideo? expected;
     private ulong navigationId;
+    private long layoutRequest;
     private bool expectNavigation;
 
     public event Action<VideoSample, BiliVideo>? Sampled;
@@ -61,6 +66,8 @@ internal sealed class BrowserPlayer : IDisposable
     public event Action<string>? LinkRequested;
     public event Action<int>? PartRequested;
     public event Action? RateRequested;
+    public event Action? ExitDualRequested;
+    public event Action? DualScreenFailed;
     public event Action<string>? LayoutRequested;
     public IntPtr Handle => window.Handle;
     public bool IsEditingChrome => !disposed && chrome.IsEditing;
@@ -68,6 +75,7 @@ internal sealed class BrowserPlayer : IDisposable
     public VideoSample? Current { get; private set; }
     public bool Visible => window.Visible;
     public bool Immersive => window.Immersive;
+    public bool DualScreen => window.DualScreen;
     public bool Passthrough => window.PassThrough;
     public bool CanRecoverInput { get; set; } = true;
     public string? Url => Core?.Source;
@@ -92,9 +100,10 @@ internal sealed class BrowserPlayer : IDisposable
         chrome.PartRequested += number => RunChrome(() => PartRequested?.Invoke(number));
         chrome.LayoutRequested += id => RunChrome(() => LayoutRequested?.Invoke(id));
         chrome.RateRequested += () => RunChrome(() => RateRequested?.Invoke());
+        chrome.ExitDualRequested += () => RunChrome(() => ExitDualRequested?.Invoke());
         chrome.PlayRequested += () => _ = RunChromeAsync(() => CommandAsync("toggle"));
         chrome.SeekRequested += position => _ = RunChromeAsync(() => CommandAsync("seek", position));
-        chrome.JumpRequested += seconds => _ = RunChromeAsync(() => CommandAsync("jump", seconds));
+        chrome.JumpRequested += seconds => _ = RunChromeAsync(() => CommandAsync("jump", seconds < 0 ? -settings.BackSeconds : settings.ForwardSeconds));
         chrome.SeekUnavailable += () => Notice?.Invoke("视频还没准备好。");
         chrome.MuteRequested += () => _ = RunChromeAsync(ToggleMutedAsync);
         chrome.RetryRequested += () => _ = RunChromeAsync(RetryAsync);
@@ -204,7 +213,7 @@ internal sealed class BrowserPlayer : IDisposable
         }
     }
 
-    public async Task OpenAsync(BiliVideo video, double position, bool play = true)
+    public async Task OpenAsync(BiliVideo video, double position, bool play = true, bool show = true)
     {
         var request = video with { };
         if (disposed) return;
@@ -225,7 +234,7 @@ internal sealed class BrowserPlayer : IDisposable
             chrome.SetCurrentPart(request.Part);
             BeginLoad(request);
             window.SetPinned(settings.Pinned);
-            window.Show();
+            if (show) window.Show();
             if (window.Immersive) window.FitImmersion(aspect);
             ApplyFrame();
             Notice?.Invoke("正在打开 B 站播放页…");
@@ -341,6 +350,8 @@ internal sealed class BrowserPlayer : IDisposable
                 ShowLoadFailure($"视频读取失败（媒体错误 {sample.Error}）");
                 return;
             }
+            // Quality changes can replace the video element without a navigation.
+            if (sample.Kind == "media") recheckMedia = true;
             if (sample.Ready < 2)
             {
                 if (Current is not null && (sample.Seeking || sample.Kind is "loadstart" or "emptied" or "media" or "navigation"))
@@ -375,6 +386,8 @@ internal sealed class BrowserPlayer : IDisposable
             Video = expected = address;
             chrome.SetCurrentPart(address.Part);
             chrome.PaintSample(sample);
+            if (DualScreen && configured && !applyingInitialPreferences && sample.Kind is "play" or "pause")
+                ShowFeedback(sample.Playing ? "播放" : "暂停");
             if (sample.Width > 0 && sample.Height > 0)
             {
                 var next = (double)sample.Width / sample.Height;
@@ -385,6 +398,7 @@ internal sealed class BrowserPlayer : IDisposable
             if (startedSeeking) PresentationChanged?.Invoke();
             if (!configured)
             {
+                recheckMedia = false;
                 configured = true;
                 var navigation = navigationId;
                 // Preserving pause is a one-shot instruction for this explicit open, not a policy for later parts.
@@ -395,7 +409,7 @@ internal sealed class BrowserPlayer : IDisposable
                 {
                     await CommandAsync("ready", Preferences(play));
                     if (disposed || navigation != navigationId || expectNavigation) return;
-                    await CommandAsync("compact", window.Immersive);
+                    await ApplyVideoLayoutAsync();
                     await CommandAsync("subtitles", settings.EnableSubtitle && window.Visible);
                     if (!disposed && navigation == navigationId && !expectNavigation && Core is not null)
                     {
@@ -412,7 +426,13 @@ internal sealed class BrowserPlayer : IDisposable
             }
             if (applyingInitialPreferences) return;
             if (sample.Kind == "resume-login")
-                Notice?.Invoke(window.Immersive ? "B 站弹出了登录提示，请退出沉浸后在网页中处理。" : "B 站弹出了登录提示，请在播放页处理后继续。");
+                Notice?.Invoke(DualScreen ? "B 站弹出了登录提示，请返回浮窗后在网页中处理。" :
+                    window.Immersive ? "B 站弹出了登录提示，请退出沉浸后在网页中处理。" : "B 站弹出了登录提示，请在播放页处理后继续。");
+            if (recheckMedia)
+            {
+                recheckMedia = false;
+                if (DualScreen) _ = ApplyVideoLayoutAsync();
+            }
             if (resume > .5)
             {
                 var target = sample.Duration > 0 ? Math.Min(resume, Math.Max(0, sample.Duration - 1)) : resume;
@@ -442,7 +462,7 @@ internal sealed class BrowserPlayer : IDisposable
                 settings.Volume = sample.Volume;
                 PreferencesChanged?.Invoke();
             }
-            if (sample.Kind == "rate-selected" && hold is null && Math.Abs(settings.Rate - sample.Rate) > .002)
+            if (CanSaveRate(sample, hold, rateRevision) && Math.Abs(settings.Rate - sample.Rate) > .002)
             {
                 settings.Rate = sample.Rate;
                 chrome.PaintPreferences(settings.Rate, hold, settings.Muted || settings.Volume == 0);
@@ -460,7 +480,7 @@ internal sealed class BrowserPlayer : IDisposable
 
     private object Preferences(bool? play = null) => new
     {
-        volume = settings.Volume, muted = settings.Muted, rate = settings.Rate, heldRate = hold,
+        volume = settings.Volume, muted = settings.Muted, rate = settings.Rate, heldRate = hold, rateRevision = ++rateRevision,
         autoplay = play, resumePosition = play == true ? resume : 0, leanPage = settings.LeanPage
     };
 
@@ -496,25 +516,76 @@ internal sealed class BrowserPlayer : IDisposable
 
     public async Task ToggleImmersionAsync()
     {
+        if (DualScreen) return;
         if (!window.Immersive && !CanRecoverInput) { Notice?.Invoke("恢复交互的快捷键不可用，无法进入沉浸模式。"); return; }
         var next = !window.Immersive;
         window.SetImmersion(next, aspect);
         if (!ApplyFrame() && next) { window.SetImmersion(false, aspect); ApplyFrame(); return; }
         UpdateFade();
-        await CommandAsync("compact", window.Immersive);
+        await ApplyVideoLayoutAsync();
         PresentationChanged?.Invoke();
+    }
+
+    public void ShowFeedback(string text)
+    {
+        if (!disposed && !string.IsNullOrWhiteSpace(text)) chrome.ShowFeedback(text);
+    }
+
+    public async Task SetDualScreenAsync(System.Drawing.Rectangle? bounds)
+    {
+        if (disposed || bounds is null && !DualScreen) return;
+        layoutRequest++;
+        chrome.CloseTransientInputs();
+        if (window.Immersive) window.SetImmersion(false, aspect);
+        dimmed = false;
+        if (!window.SetDualScreen(bounds) || !ApplyFrame())
+        {
+            if (DualScreen) window.SetDualScreen(null);
+            ApplyFrame();
+            Notice?.Invoke(bounds is null ? "系统未能完整恢复浮窗设置。" : "副屏全屏设置失败，已尝试恢复浮窗。");
+        }
+        chrome.WakeFooter();
+        UpdateFade();
+        PresentationChanged?.Invoke();
+        if (configured && !expectNavigation) await ApplyVideoLayoutAsync();
+    }
+
+    private async Task ApplyVideoLayoutAsync()
+    {
+        var dual = DualScreen;
+        var request = ++layoutRequest;
+        var navigation = navigationId;
+        try
+        {
+            var applied = await CommandAsync("compact", window.Immersive || dual).WaitAsync(TimeSpan.FromSeconds(3));
+            if (applied == "true" || !dual) return;
+        }
+        catch (Exception error) { Trace.TraceWarning(error.Message); if (!dual) return; }
+        if (disposed || request != layoutRequest || !DualScreen || expectNavigation || navigation != navigationId) return;
+        var restore = SetDualScreenAsync(null);
+        if (!disposed && !DualScreen)
+        {
+            DualScreenFailed?.Invoke();
+            Notice?.Invoke("副屏视频布局未生效，已退出全屏。");
+        }
+        await restore;
     }
 
     public void ToggleVisible() { if (window.Visible) window.Hide(); else window.Show(); }
     public void Show() => window.Show();
     public void TogglePass()
     {
-        if (window.Immersive || !CanRecoverInput) return;
+        if (DualScreen || window.Immersive || !CanRecoverInput) return;
         pass = !pass;
         if (!ApplyFrame()) { pass = !pass; ApplyFrame(); }
         PresentationChanged?.Invoke();
     }
-    public void ToggleOpacity() { translucent = !translucent; ApplyFrame(); }
+    public void ToggleOpacity()
+    {
+        if (DualScreen) return;
+        translucent = !translucent;
+        ApplyFrame();
+    }
 
     public void ApplyWindowSettings()
     {
@@ -525,6 +596,7 @@ internal sealed class BrowserPlayer : IDisposable
 
     private bool ApplyFrame()
     {
+        if (DualScreen) return window.SetPresentation(false, 1);
         var opacity = dimmed ? .1 : translucent ? Math.Min(settings.Opacity, .65) : settings.Opacity;
         if (window.SetPresentation(pass || window.Immersive, opacity))
         {
@@ -580,12 +652,13 @@ internal sealed class BrowserPlayer : IDisposable
         if (disposed) return;
         try
         {
+            if (DualScreen && window.Visible) chrome.WakeFooter();
             UpdateBrowserVisibility();
             UpdateFade();
+            PresentationChanged?.Invoke();
             await CommandAsync("subtitles", settings.EnableSubtitle && window.Visible);
         }
         catch (Exception error) { if (!disposed) Notice?.Invoke(error.Message); }
-        if (!disposed) PresentationChanged?.Invoke();
     }
 
     public void Dispose() => window.Dispose();
