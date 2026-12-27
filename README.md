@@ -57,5 +57,5 @@ GIFA 最初是为原神攻略跟跑开发的，让玩家边玩边看攻略，随
 
 感谢参与早期开发、测试和反馈的志愿者。
 
-- **shaohuailin** 提供了手柄控制圆盘的初始实现。[GitHub 主页](https://github.com/shaohuailin) · [PR #2](https://github.com/FinalLawer/GIFA/pull/2)
-- **beiji321** 提供了全屏弹幕投影、底部字幕及快捷键与窗口行为改进。[GitHub 主页](https://github.com/beiji321) · [PR #4](https://github.com/FinalLawer/GIFA/pull/4) · [PR #6](https://github.com/FinalLawer/GIFA/pull/6) · [PR #7](https://github.com/FinalLawer/GIFA/pull/7)
+- **shaohuailin** 提供了手柄控制圆盘的初始实现。[GitHub 主页](https://github.com/shaohuailin) · [PR #2](https://github.com/FinalLawer/GIFA/pull/2) · [原始提交](https://github.com/FinalLawer/GIFA/commit/359e08f)
+- **beiji321** 提供了全屏弹幕投影、底部字幕及快捷键与窗口行为改进。[GitHub 主页](https://github.com/beiji321) · [PR #4](https://github.com/FinalLawer/GIFA/pull/4) · [PR #6](https://github.com/FinalLawer/GIFA/pull/6) · [PR #7](https://github.com/FinalLawer/GIFA/pull/7) · [整合记录](https://github.com/FinalLawer/GIFA/commit/35742f3)
