@@ -67,6 +67,7 @@ function fixture({ loginRequired = false, hasTrack = true, selected = false } = 
     function newVideo() {
         return Object.assign(makeElement(), events(), {
             tagName: 'VIDEO', isConnected: true, parentElement: shell, closest: () => shell,
+            getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }),
             readyState: 4, currentTime: 23, duration: 100, currentSrc: 'blob:one', paused: true,
             playbackRate: 1, defaultPlaybackRate: 1, textTracks: [], playCalls: 0,
             play() {
@@ -95,13 +96,13 @@ function fixture({ loginRequired = false, hasTrack = true, selected = false } = 
             return { nextNode: () => parts.shift() };
         }
     });
-    const window = {};
+    const window = { innerWidth: 1280, innerHeight: 720 };
     const location = new URL(`${base}?p=1`);
     vm.runInNewContext(bridge, {
         document, window, top: window, location, URL, URLSearchParams, performance: { now: () => now },
         chrome: { webview: { postMessage: message => messages.push(message) } },
         Node: { TEXT_NODE: 3 }, NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4 },
-        getComputedStyle: node => ({ display: node.display ?? 'block' }),
+        getComputedStyle: node => ({ display: node.display ?? 'block', visibility: 'visible', objectFit: 'contain' }),
         MutationObserver: class {
             constructor(callback) { observer = this; this.callback = callback; }
             observe(node) { this.root = node; }

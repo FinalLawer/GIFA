@@ -13,3 +13,5 @@ bearing.json
 *.zip
 .vs/
 *.user
+gamepad.json
+lan-v1.dat*

@@ -242,7 +242,9 @@ internal sealed class ProjectionLayer : IDisposable
             RenderDanmaku(now, strip);
         }
         else StopDanmaku();
-        if (captions) RenderSubtitle(projection.BottomStrip());
+        // The full-screen video already displays DOM captions and native cues on this monitor.
+        if (captions && !player.DualScreen) RenderSubtitle(projection.BottomStrip());
+        else if (captions) StopSubtitleWindow();
         else
         {
             subtitle = string.Empty;

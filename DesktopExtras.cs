@@ -4,6 +4,7 @@ using Gifa.Gamepad;
 using Gifa.Overlays;
 using Gifa.Playback;
 using Gifa.Update;
+using Gifa.Input;
 
 namespace Gifa;
 
@@ -11,6 +12,7 @@ internal sealed partial class DesktopSession
 {
     private ProjectionLayer? projections;
     private BearingLayer? bearings;
+    internal BearingLayer? BearingTools => bearings;
     private GamepadLayer? gamepads;
     private UpdatePanel? updates;
 
@@ -19,16 +21,25 @@ internal sealed partial class DesktopSession
         projections ??= new ProjectionLayer(Settings, SaveSoon, Status);
         if (bearings is null)
         {
-            bearings = new BearingLayer(directory, Settings, SaveSoon, Status);
+            var waitingForLan = LanHost || LanClient || Settings.LanRole != "local";
+            bearings = new BearingLayer(directory, Settings, SaveSoon, Status, restoringLan: waitingForLan);
+            if (LanHost || LanClient) bearings.SetLanMode(LanHost,LanClient);
             bearings.LayoutChanged += SyncPlayerLayouts;
+            bearings.AlignmentFailed += message =>
+            {
+                if (disposed || exiting || tray is not { Visible: true }) return;
+                try { tray.ShowBalloonTip(5000, "GIFA · 未对齐游戏小地图", message, System.Windows.Forms.ToolTipIcon.Info); }
+                catch (System.ComponentModel.Win32Exception) { /* The launcher still displays the result. */ }
+            };
         }
         gamepads ??= new GamepadLayer(directory, Settings, SaveSoon, Status, (action, phase) => _ = RunActionAsync(action, phase, gamepad: true))
         {
-            SuppressInput = () => launcher?.SuppressesHotkeys == true || bearings?.IsPlacingMarker == true || LoginBrowser is not null
+            SuppressInput = () => launcher?.SuppressesHotkeys == true || bearings?.IsPlacingMarker == true || LoginBrowser is not null || (Settings.GameOnlyHotkeys && !GameForeground.IsActive())
         };
         var update = updates = new UpdatePanel(Status);
         update.UpdateAvailableChanged += window.SetUpdateAvailable;
         window.Closed += (_, _) => { if (ReferenceEquals(updates, update)) { updates.Dispose(); updates = null; } };
+        bearings.SetGameScreen(Layout.Game);
         window.BindProjectionSettings(projections.SettingsPanel());
         window.BindBearingSettings(bearings.SettingsPanel());
         window.BindGamepadSettings(gamepads.SettingsPanel());
@@ -53,7 +64,7 @@ internal sealed partial class DesktopSession
     {
         projections?.Update(player, player?.Current);
         bearings?.Update(player, player?.Current);
-        gamepads?.Update(player);
+        RefreshPad();
     }
 
     partial void ReleaseExtras()

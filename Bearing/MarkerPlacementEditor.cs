@@ -14,14 +14,16 @@ internal sealed class MarkerPlacementEditor : Window
     private readonly BearingMarker marker = new(placing: true);
     private readonly TextBlock radius = SettingsRows.Text(string.Empty, muted: true, size: 12);
     private readonly System.Drawing.Rectangle workArea;
+    private readonly System.Drawing.Rectangle? target;
 
     internal MarkerPlacement Placement { get; private set; }
     internal bool Locked { get; private set; }
 
-    internal MarkerPlacementEditor(Window launcher, MarkerPlacement initial)
+    internal MarkerPlacementEditor(Window launcher, MarkerPlacement initial, System.Drawing.Rectangle? gameScreen)
     {
         Placement = initial;
-        workArea = Forms.Screen.FromHandle(new WindowInteropHelper(launcher).Handle).WorkingArea;
+        target = gameScreen;
+        workArea = gameScreen is { } screen ? Forms.Screen.FromRectangle(screen).WorkingArea : Forms.Screen.FromHandle(new WindowInteropHelper(launcher).Handle).WorkingArea;
         Title = "摆放方位标记";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -42,7 +44,7 @@ internal sealed class MarkerPlacementEditor : Window
         title.FontWeight = FontWeights.SemiBold;
         heading.Children.Add(title);
         body.Children.Add(heading);
-        var hint = SettingsRows.Text("拖动屏幕圆环 · 滚轮调整大小", muted: true, size: 12);
+        var hint = SettingsRows.Text("点击圆环后可按 Enter 锁定、Esc 取消 · 滚轮调大小", muted: true, size: 12);
         hint.Margin = new Thickness(0, 4, 0, 9);
         hint.ToolTip = "在圆环上按 Enter 锁定、Esc 取消；方向键微调。";
         body.Children.Add(hint);
@@ -83,6 +85,12 @@ internal sealed class MarkerPlacementEditor : Window
 
     private void Change(MarkerPlacement next)
     {
+        if (target is { } area)
+            next = next with
+            {
+                X = Math.Clamp(next.X ?? area.Left + 260, area.Left, area.Right - 1),
+                Y = Math.Clamp(next.Y ?? area.Top + 260, area.Top, area.Bottom - 1)
+            };
         if (next == Placement || !next.Valid) return;
         Placement = next;
         marker.Draw(Placement, null, null);

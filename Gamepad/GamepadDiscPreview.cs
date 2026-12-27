@@ -31,9 +31,9 @@ internal sealed class GamepadDiscPreview : Canvas
             Children.Add(wedge);
         }
         for (var sector = 0; sector < GamepadBindings.Directions.Length; sector++)
-            AddLabel(GamepadBindings.Directions[sector].Id, PointAt(center, sector * Math.PI / 4, (inner + outer) / 2), 15);
+            AddLabel(GamepadBindings.Directions[sector].Title, PointAt(center, sector * Math.PI / 4, (inner + outer) / 2), 15);
         AddCircle(center, inner * .82, "CardBrush", stroke: 1.5);
-        AddLabel("按住左摇杆", center, 12);
+        AddLabel("按住 L3", center, 12);
     }
 
     private void AddCircle(Point center, double radius, string fill, double stroke = 0)

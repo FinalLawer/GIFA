@@ -56,6 +56,7 @@ function fixture() {
     } });
     const newVideo = () => Object.assign(element(), events(), {
         tagName: 'VIDEO', isConnected: true, parentElement: shell, closest: () => shell,
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }),
         readyState: 4, currentTime: 23, duration: 100, paused: true, textTracks: []
     });
     let video = newVideo();
@@ -70,12 +71,12 @@ function fixture() {
             return { nextNode: () => parts.shift() };
         }
     });
-    const window = {};
+    const window = { innerWidth: 1280, innerHeight: 720 };
     const location = new URL('https://www.bilibili.com/video/BV1KZ4y1Z7tJ/?p=1');
     vm.runInNewContext(bridge, {
         document, window, top: window, location, URL, URLSearchParams, performance: { now: () => 1000 },
         chrome: { webview: { postMessage: message => messages.push(message) } },
-        Node: { TEXT_NODE: 3 }, NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4 }, getComputedStyle: () => ({ display: 'block' }),
+        Node: { TEXT_NODE: 3 }, NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4 }, getComputedStyle: () => ({ display: 'block', visibility: 'visible', objectFit: 'contain' }),
         MutationObserver: class {
             constructor(callback) { observer = this; this.callback = callback; }
             observe(node) { this.root = node; }
@@ -209,7 +210,9 @@ test('relative jumps ignore an unready or stale part and work again when the cur
     assert.equal(f.video.currentTime, 23);
     f.video.duration = 100;
     f.location.search = 'p=2';
-    f.command('jump', -5);
+    assert.equal(f.command('jump', -5), false);
+    f.tick();
+    assert.equal(f.command('jump', -5), false);
     assert.equal(f.video.currentTime, 23);
     f.replaceVideo(previous => {
         f.command('jump', 5);
@@ -220,6 +223,16 @@ test('relative jumps ignore an unready or stale part and work again when the cur
     f.location.search = 'page=2&autoplay=1';
     f.command('jump', -5);
     assert.equal(f.video.currentTime, 23);
+});
+
+test('a reused video can jump once the next part has metadata', () => {
+    const f = fixture();
+    f.location.search = 'p=2';
+    f.tick();
+    assert.equal(f.command('jump', 5), false);
+    f.video.emit('loadedmetadata');
+    assert.equal(f.command('jump', 5), true);
+    assert.equal(f.video.currentTime, 28);
 });
 
 test('the bridge still accepts an absolute resume position separately from relative jumps', () => {
