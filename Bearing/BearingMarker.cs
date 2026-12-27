@@ -12,6 +12,9 @@ namespace Gifa.Bearing;
 
 internal static class MarkerDesktop
 {
+    internal const double WindowScale = 2.24;
+    internal const double RadiusFraction = .43;
+    internal const double RingScale = WindowScale * RadiusFraction;
     internal static Rect[] WorkAreas => Forms.Screen.AllScreens.Select(screen => ToRect(screen.WorkingArea)).ToArray();
     internal static Point Locate(MarkerPlacement placement)
     {
@@ -85,11 +88,11 @@ internal sealed class BearingMarker : Window
         };
     }
 
-    internal void Draw(MarkerPlacement placement, BearingReading? arrow, BearingReading? view, bool animate = false)
+    internal void Draw(MarkerPlacement placement, BearingReading? arrow, BearingReading? view, bool animate = false, MapOffset? position = null)
     {
         if (handle == IntPtr.Zero) new WindowInteropHelper(this).EnsureHandle();
         if (!safe) throw new Win32Exception(placing ? "无法启用方位标记的拖动。" : "无法启用方位标记的鼠标穿透。");
-        drawing.Draw(arrow, view, animate && !placing);
+        drawing.Draw(arrow, view, animate && !placing, position);
         var move = applied != placement;
         applied = placement;
         if (!IsVisible)
@@ -189,7 +192,7 @@ internal sealed class BearingMarker : Window
     private void MoveTo(MarkerPlacement placement)
     {
         var center = MarkerDesktop.Locate(placement);
-        var edge = (int)Math.Round(placement.Radius * 2.24);
+        var edge = (int)Math.Round(placement.Radius * MarkerDesktop.WindowScale);
         SetWindowPos(handle, (IntPtr)(-1), (int)Math.Round(center.X - edge / 2d), (int)Math.Round(center.Y - edge / 2d), edge, edge, placing ? 0x0214u : 0x0210u);
     }
 
@@ -205,15 +208,17 @@ internal sealed class BearingMarker : Window
     {
         private readonly BearingTween arrow = new(), view = new();
         private BearingArtwork? artwork;
+        private MapOffset? position;
         private bool rendering;
         private long lastRenderAt;
 
-        internal void Draw(BearingReading? nextArrow, BearingReading? nextView, bool animate)
+        internal void Draw(BearingReading? nextArrow, BearingReading? nextView, bool animate, MapOffset? nextPosition = null)
         {
-            var before = (arrow.Shown?.Degrees, view.Shown);
+            var before = (arrow.Shown?.Degrees, view.Shown, position);
+            position = nextPosition;
             arrow.SetTarget(nextArrow, animate);
             view.SetTarget(nextView, animate);
-            if (before != (arrow.Shown?.Degrees, view.Shown)) InvalidateVisual();
+            if (before != (arrow.Shown?.Degrees, view.Shown, position)) InvalidateVisual();
             UpdateRendering();
         }
 
@@ -244,11 +249,20 @@ internal sealed class BearingMarker : Window
 
         protected override void OnRender(DrawingContext context)
         {
-            var radius = Math.Min(ActualWidth, ActualHeight) * .43;
+            var radius = Math.Min(ActualWidth, ActualHeight) * MarkerDesktop.RadiusFraction;
             if (radius <= 0) return;
             if (artwork is null || artwork.Radius != radius) artwork = new BearingArtwork(radius);
             var sample = preview ? new BearingReading(90, 1) : (BearingReading?)null;
-            artwork.Render(context, new Point(ActualWidth / 2, ActualHeight / 2), arrow.Shown ?? sample, view.Shown ?? sample, preview);
+            var center = new Point(ActualWidth / 2, ActualHeight / 2);
+            artwork.Render(context, center, arrow.Shown ?? sample, view.Shown ?? sample, preview);
+            if (position is { } shift)
+            {
+                var scale = radius * FrameArea.MapSpan / BearingFrame.Edge;
+                var point = center + new Vector(shift.X * scale, shift.Y * scale);
+                var size = Math.Clamp(radius * .05, 4, 8);
+                context.DrawEllipse(Brushes.Black, null, point, size + 2, size + 2);
+                context.DrawEllipse(Brushes.Gold, null, point, size, size);
+            }
         }
     }
 }

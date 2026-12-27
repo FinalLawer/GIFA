@@ -13,6 +13,18 @@ internal readonly record struct FrameArea(double X, double Y, double Width, doub
     internal object Request => new { x = X, y = Y, width = Width, height = Height, edge = BearingFrame.Edge };
     internal static FrameArea Entire => new(0, 0, 1, 1, 0);
 
+    internal const double MapSpan = 1.8;
+    internal static FrameArea? Map(BearingRoi roi, int width, int height)
+    {
+        if (!roi.Valid || width < 64 || height < 64) return null;
+        var side = roi.Radius * MapSpan;
+        var vertical = side * width / height;
+        var x = roi.CenterX - side / 2;
+        var y = roi.CenterY - vertical / 2;
+        if (side * width < 48 || x < 0 || y < 0 || x + side > 1 || y + vertical > 1) return null;
+        return new(x, y, side, vertical, (int)Math.Round(side * width));
+    }
+
     internal static FrameArea? Around(BearingRoi roi, int width, int height, bool view)
     {
         if (!roi.Valid || width < 64 || height < 64) return null;
@@ -38,7 +50,7 @@ internal static class BearingFrame
 
     internal static byte[]? DecodePixels(string? result, int crops)
     {
-        if (crops is < 1 or > 2) return null;
+        if (crops is < 1 or > 3) return null;
         var length = Base64Length * crops;
         var size = Bytes * crops;
         if (result is null || result.Length < length + 2 || result.Length > length * 6 + 16) return null;
@@ -129,6 +141,9 @@ internal sealed class BearingPreferences
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
     }
+
+    // The player and launcher both change Active, including for custom layouts.
+    internal FrameArea? PositionArea(int width, int height) => FrameArea.Map(Active.Roi, width, height);
 
     internal bool Select(string id)
     {
