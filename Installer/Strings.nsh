@@ -40,9 +40,9 @@ LangString ForeignInstall ${LANG_ENGLISH} "The program folder or uninstall entry
 LangString ForeignInstall ${LANG_SIMPCHINESE} "程序目录或卸载项不属于此安装器，不会覆盖：$\r$\n$INSTDIR"
 LangString DifferentLayout ${LANG_ENGLISH} "The installed package has a different file layout. Uninstall that version from Windows Settings (or run its Uninstall.exe), then run this installer again. Uninstall keeps your settings."
 LangString DifferentLayout ${LANG_SIMPCHINESE} "现有版本的文件布局不同。请在 Windows 设置中卸载该版本（或运行原目录中的 Uninstall.exe），然后再次运行此安装器。卸载会保留配置。"
-!ifdef LEGACY_PAYLOAD_LAYOUT
 LangString RenamePathOccupied ${LANG_ENGLISH} "This upgrade needs the following filename, but it is already in use. Setup did not replace it:$\r$\n$Candidate"
 LangString RenamePathOccupied ${LANG_SIMPCHINESE} "升级需要以下文件名，但该路径已被占用。安装程序未覆盖该路径：$\r$\n$Candidate"
+!ifdef LEGACY_PAYLOAD_LAYOUT
 LangString RemoveLegacyFileStep ${LANG_ENGLISH} "Removing a renamed program file from the previous version"
 LangString RemoveLegacyFileStep ${LANG_SIMPCHINESE} "移除上一版本中已更名的程序文件"
 !endif

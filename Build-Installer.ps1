@@ -125,6 +125,11 @@ function Write-PayloadInclude([string]$Payload, [string]$IncludePath) {
   $Lines = [Collections.Generic.List[string]]::new()
   $Lines.Add("!define PAYLOAD_LAYOUT $Layout")
   $Lines.Add("!define PAYLOAD_SIZE_KB $([math]::Ceiling($PayloadBytes / 1KB))")
+  $OpenCvFiles = 'runtime\LICENSES\Apache-2.0.txt','runtime\OpenCvSharp.dll','runtime\OpenCvSharpExtern.dll'
+  $PreviousLayout = Get-PayloadLayout @($Files | Where-Object { $_ -notin $OpenCvFiles })
+  if ($Layout -ne $PreviousLayout -and $PreviousLayout -eq 'BE676DFDD5619102347C4D9A9DF3E33049CA31E272B5412BEF0D5F236DE6C58C') {
+    $Lines.Add("!define PREVIOUS_PAYLOAD_LAYOUT $PreviousLayout")
+  }
   if ($LegacyLayout -eq '7083D24723C14A0AA5F393A30BC3F001352BCBBE72DBAA8A5C3A32977B893406') {
     $Lines.Add("!define LEGACY_PAYLOAD_LAYOUT $LegacyLayout")
     $Lines.Add('!macro CheckLegacyPayload PREFIX')

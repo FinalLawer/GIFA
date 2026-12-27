@@ -728,6 +728,23 @@ Function ${PREFIX}RequireOwner
     ${EndIf}
   ${EndIf}
 !endif
+!if "${PREFIX}" == ""
+!ifdef PREVIOUS_PAYLOAD_LAYOUT
+  ${If} $0 == $INSTDIR
+    ${If} $HasRegistration == 0
+    ${AndIf} $1 == "${PREVIOUS_PAYLOAD_LAYOUT}"
+      Return
+    ${EndIf}
+    ${If} $OwnRegistration == 1
+    ${AndIf} $RecordedLayout == "${PREVIOUS_PAYLOAD_LAYOUT}"
+      ${If} $1 == "${PREVIOUS_PAYLOAD_LAYOUT}"
+      ${OrIf} $1 == "${PAYLOAD_LAYOUT}"
+        Return
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+!endif
+!endif
   ${If} $RecordedLayout != ""
   ${AndIf} $RecordedLayout != "${PAYLOAD_LAYOUT}"
     !insertmacro Fail 2 "$(DifferentLayout)"
