@@ -10,6 +10,8 @@ public sealed class LineIcon : FrameworkElement
     {
         ["guides"] = Lines("M3 8L12 3 21 8 12 13Z M3 12L12 17 21 12 M3 16L12 21 21 16"),
         ["bearing"] = Combine(Circle(12, 12, 9), Lines("M15.6 8.4L13.5 13.5 8.4 15.6 10.5 10.5Z")),
+        ["target"] = Combine(Circle(12, 12, 7.5), Lines("M12 2.5V6.5 M12 17.5V21.5 M2.5 12H6.5 M17.5 12H21.5")),
+        ["update"] = Lines("M20 10A8 8 0 0 0 5.5 7 M4 14A8 8 0 0 0 18.5 17 M20 5V10H15 M4 19V14H9"),
         ["player"] = Combine(new RectangleGeometry(new Rect(3, 4.5, 18, 15), 2, 2), Lines("M3 9.5H21 M7 7H7.1 M9.5 7H9.6")),
         ["shortcuts"] = Combine(new RectangleGeometry(new Rect(2.5, 6, 19, 12), 2, 2), Lines("M6 10H6.1 M10 10H10.1 M14 10H14.1 M18 10H18.1 M6 14H6.1 M10 14H10.1 M14 14H14.1 M18 14H18.1")),
         ["assistance"] = Lines("M7.5 6H16.5C18.5 6 19.8 7.2 20.3 9.2L22 16C22.5 18.3 20.3 19.4 18.7 18.1L15.5 15.5H8.5L5.3 18.1C3.7 19.4 1.5 18.3 2 16L3.7 9.2C4.2 7.2 5.5 6 7.5 6Z M6 10.5H10 M8 8.5V12.5 M15.5 11.5H15.6 M18 9H18.1"),

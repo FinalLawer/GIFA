@@ -21,10 +21,11 @@ function events() {
     };
 }
 
-function fixture({ loginRequired = false, hasTrack = true, selected = false } = {}) {
+function fixture({ loginRequired = false, hasTrack = true, selected = false, bearing = null } = {}) {
     let rows = [], observer, tick, optionClicks = 0, now = 1000, loginPrompt = false;
     const messages = [];
     const nodes = [];
+    const crops = [];
     const makeElement = () => {
         const attrs = new Map();
         const node = {
@@ -68,6 +69,7 @@ function fixture({ loginRequired = false, hasTrack = true, selected = false } = 
         return Object.assign(makeElement(), events(), {
             tagName: 'VIDEO', isConnected: true, parentElement: shell, closest: () => shell,
             readyState: 4, currentTime: 23, duration: 100, currentSrc: 'blob:one', paused: true,
+            videoWidth: 1920, videoHeight: 1080,
             playbackRate: 1, defaultPlaybackRate: 1, textTracks: [], playCalls: 0,
             play() {
                 this.playCalls++;
@@ -89,7 +91,17 @@ function fixture({ loginRequired = false, hasTrack = true, selected = false } = 
         },
         querySelectorAll() { return nodes.filter(node => node.getAttribute('data-gifa-video') !== null || node.getAttribute('data-gifa-video-path') !== null); },
         getElementById: id => nodes.find(node => node.isConnected && node.id === id) ?? null,
-        createElement: makeElement,
+        createElement(tag) {
+            const node = makeElement();
+            if (tag === 'canvas') {
+                node.getContext = () => ({
+                    clearRect() {},
+                    drawImage(image) { crops.push(image); },
+                    getImageData(_x, _y, width, height) { return { data: new Uint8Array(width * height * 4) }; }
+                });
+            }
+            return node;
+        },
         createTreeWalker(row) {
             const parts = row.parts;
             return { nextNode: () => parts.shift() };
@@ -99,6 +111,7 @@ function fixture({ loginRequired = false, hasTrack = true, selected = false } = 
     const location = new URL(`${base}?p=1`);
     vm.runInNewContext(bridge, {
         document, window, top: window, location, URL, URLSearchParams, performance: { now: () => now },
+        btoa, gifaBearingAtStart: true, createBearingBuffer: bearing ? () => bearing : undefined,
         chrome: { webview: { postMessage: message => messages.push(message) } },
         Node: { TEXT_NODE: 3 }, NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4 },
         getComputedStyle: node => ({ display: node.display ?? 'block' }),
@@ -112,7 +125,7 @@ function fixture({ loginRequired = false, hasTrack = true, selected = false } = 
     const command = window.__gifaPlayback;
     command('ready', { volume: .6, muted: true, rate: 1.5 });
     return {
-        command, messages, tick, location,
+        command, messages, tick, location, crops,
         advance(ms = 700) { now += ms; tick(); },
         setHidden(hidden) { document.hidden = hidden; document.emit('visibilitychange'); },
         setLoginPrompt(active) { loginPrompt = active; },
@@ -141,6 +154,88 @@ function fixture({ loginRequired = false, hasTrack = true, selected = false } = 
         cues(...next) { rows = next; if (observer?.root) observer.callback(); }
     };
 }
+
+test('bearing cache reads a shared future atlas without recapturing the current frame', () => {
+    let closed = 0, suspended = 0;
+    const frame = { displayWidth: 1920, displayHeight: 1080, timestamp: 23_400_000, close() { closed++; } };
+    const f = fixture({
+        bearing: { read: () => ({ epoch: 1, frame }), suspend() { suspended++; }, expire() {} }
+    });
+    f.video.play();
+    const request = {
+        url: f.location.href, width: 1920, height: 1080, generation: 4,
+        epoch: 1, coverage: [22.9, 23.1],
+        areas: [
+            { x: .1, y: .1, width: .09, height: .16, edge: 96 },
+            { x: .05, y: .05, width: .2, height: .36, edge: 96 }
+        ]
+    };
+    const hit = f.command('frameBatch', request);
+    assert.equal(hit.cached, true);
+    assert.equal(hit.live, null);
+    assert.equal(hit.ahead.time, 23.4);
+    assert.equal(hit.ahead.pixels.length, 96 * 96 * 4 * 2 / 3 * 4);
+    assert.deepEqual(f.crops, [frame, frame]);
+    assert.equal(closed, 1);
+
+    const miss = f.command('frameBatch', { ...request, epoch: 0 });
+    assert.equal(miss.cached, false);
+    assert.equal(typeof miss.live, 'string');
+    assert.deepEqual(f.crops.slice(-2), [f.video, f.video]);
+    f.video.seeking = true;
+    f.video.emit('seeking');
+    assert.ok(suspended > 0);
+    assert.equal(f.command('frameBatch', request), null);
+});
+
+test('bearing still reads and deduplicates live frames when no buffered decoder is available', () => {
+    const f = fixture();
+    f.video.play();
+    const request = {
+        url: f.location.href, width: 1920, height: 1080, generation: 1,
+        epoch: 1, coverage: [22, 24], areas: [{ x: .1, y: .1, width: .09, height: .16, edge: 96 }]
+    };
+    assert.equal(typeof f.command('frameBatch', request), 'string');
+    assert.equal(f.command('frameBatch', request), null);
+    assert.deepEqual(f.crops, [f.video]);
+});
+
+test('the position marker reads the current frame without starting the bearing decoder', () => {
+    let reads = 0;
+    const f = fixture({
+        bearing: { read() { reads++; }, suspend() {}, expire() {} }
+    });
+    const request = () => ({
+        url: f.location.href, width: 1920, height: 1080,
+        mediaRevision: f.messages.at(-1).mediaRevision,
+        area: { x: .05, y: .01, width: .22, height: .39 }
+    });
+    const paused = f.command('positionFrame', request());
+    assert.equal(paused.time, 23);
+    assert.equal(paused.pixels.length, Math.ceil(212 * 212 / 3) * 4);
+    assert.deepEqual(f.crops, [f.video]);
+
+    f.video.play();
+    f.video.seeking = true;
+    assert.equal(f.command('positionFrame', request()), null);
+    f.video.seeking = false;
+    f.setHidden(true);
+    assert.equal(f.command('positionFrame', request()), null);
+    f.setHidden(false);
+
+    f.location.search = 'p=2';
+    f.advance();
+    assert.equal(f.messages.at(-1).mediaMatchesPart, false);
+    const stale = request();
+    assert.equal(f.command('positionFrame', stale), null);
+    f.video.currentSrc = 'blob:two';
+    f.video.currentTime = 3;
+    f.video.emit('loadedmetadata');
+    assert.equal(f.command('positionFrame', stale), null);
+    assert.equal(f.command('positionFrame', request()).time, 3);
+    assert.deepEqual(f.crops, [f.video, f.video]);
+    assert.equal(reads, 0);
+});
 
 function cue(textContent, { legacy = false, visible = true, multiline = false } = {}) {
     return {

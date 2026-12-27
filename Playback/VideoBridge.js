@@ -29,6 +29,12 @@
     let leanStyle = null;
     let leanPanels = new Set();
     let bearingSurface, bearingContext, lastBearingFrame;
+    let positionSurface, positionContext;
+    let reportedVideo, reportedSource, reportedPart, mediaRevision = 0;
+    let bufferedBearing = null;
+    try {
+        if (typeof createBearingBuffer === 'function') bufferedBearing = createBearingBuffer(gifaBearingAtStart);
+    } catch { /* Older WebView2 runtimes still use the current video frame. */ }
 
     function refreshLeanPanels() {
         if (!leanStyle) return;
@@ -167,6 +173,15 @@
         const captionsChanged = syncCaptions();
         if (captionsOnly && !captionsChanged) return;
         lastSent = now;
+        const source = current?.currentSrc ?? '';
+        const part = partKey();
+        // The URL can switch to another part while the previous source is still playing.
+        if (reportedVideo !== current || reportedSource !== source || kind === 'loadedmetadata') {
+            reportedVideo = current;
+            reportedSource = source;
+            reportedPart = part;
+            mediaRevision++;
+        }
         const quality = current?.getVideoPlaybackQuality?.();
         chrome.webview.postMessage({ type: 'gifa-video', kind, url: location.href,
             title: document.title.slice(0, 256), ready: current?.readyState ?? 0,
@@ -174,7 +189,8 @@
             playing: !!current && !current.paused && !current.ended, ended: current?.ended === true, seeking: current?.seeking === true,
             volume: current?.volume ?? 0, muted: current?.muted ?? true, rate: current?.playbackRate ?? 1,
             width: current?.videoWidth ?? 0, height: current?.videoHeight ?? 0, error: current?.error?.code ?? 0,
-            frames: quality?.totalVideoFrames ?? 0, dropped: quality?.droppedVideoFrames ?? 0, subtitle });
+            frames: quality?.totalVideoFrames ?? 0, dropped: quality?.droppedVideoFrames ?? 0, subtitle,
+            mediaRevision, mediaMatchesPart: reportedPart === part });
     }
 
     const validRate = rate => Number.isFinite(rate) && rate >= 0.25 && rate <= 3;
@@ -255,6 +271,8 @@
     }
 
     const onMedia = event => {
+        if (['pause', 'waiting', 'seeking', 'ended', 'loadstart', 'emptied', 'error'].includes(event.type))
+            bufferedBearing?.suspend();
         restoreRate();
         if (resumePlayback) {
             if (event.type === 'seeking') resumePlayback.landed = null;
@@ -283,6 +301,7 @@
             report('navigation');
         }
         if (videoChanged || addressChanged) {
+            bufferedBearing?.suspend();
             lastBearingFrame = null;
             refreshLeanPanels();
         }
@@ -325,9 +344,9 @@
         }
     }
 
-    function drawCrop(context, video, area, edge, top) {
-        context.drawImage(video, area.x * video.videoWidth, area.y * video.videoHeight,
-            area.width * video.videoWidth, area.height * video.videoHeight, 0, top, edge, edge);
+    function drawCrop(context, image, width, height, area, edge, top) {
+        context.drawImage(image, area.x * width, area.y * height,
+            area.width * width, area.height * height, 0, top, edge, edge);
     }
 
     function encodePixels(bytes) {
@@ -349,13 +368,78 @@
             area.width <= 0 || area.height <= 0 || area.x + area.width > 1 + Number.EPSILON || area.y + area.height > 1 + Number.EPSILON)) return null;
 
         const quality = video.getVideoPlaybackQuality?.();
-        const presented = (quality?.totalVideoFrames ?? 0) - (quality?.droppedVideoFrames ?? 0);
-        const frame = presented > 0 ? presented : video.currentTime;
-        const media = video.currentSrc;
-        if (lastBearingFrame?.video === video && lastBearingFrame.media === media && lastBearingFrame.url === request.url &&
-            lastBearingFrame.generation === generation && lastBearingFrame.counted === (presented > 0) && lastBearingFrame.frame === frame) return null;
-        lastBearingFrame = { video, media, url: request.url, generation, counted: presented > 0, frame };
+        const position = video.currentTime;
+        let preview = null;
+        try { preview = bufferedBearing?.read(video, generation, request.dense === true, quality); }
+        catch { bufferedBearing?.suspend(); }
+        const epoch = preview?.epoch ?? 0;
+        let ahead = null;
+        if (preview?.frame) {
+            const frame = preview.frame;
+            try {
+                if (frame.displayWidth === request.width && frame.displayHeight === request.height) {
+                    const time = frame.timestamp / 1_000_000;
+                    const pixels = bearingPixels(frame, request.width, request.height, areas, edge);
+                    if (pixels) ahead = { time, pixels };
+                }
+            } finally { frame.close(); }
+        }
+        const coverage = request.coverage;
+        let cached = false;
+        if (epoch && epoch === request.epoch && Array.isArray(coverage) && coverage.length <= 288) {
+            for (let index = 0; index + 1 < coverage.length; index += 2) {
+                if (position >= coverage[index] && position < coverage[index + 1]) { cached = true; break; }
+            }
+        }
+        let live = null;
+        if (!cached) {
+            const presented = (quality?.totalVideoFrames ?? 0) - (quality?.droppedVideoFrames ?? 0);
+            const frame = presented > 0 ? presented : position;
+            const media = video.currentSrc;
+            const sameFrame = lastBearingFrame?.video === video && lastBearingFrame.media === media &&
+                lastBearingFrame.url === request.url && lastBearingFrame.generation === generation &&
+                lastBearingFrame.counted === (presented > 0) && lastBearingFrame.frame === frame;
+            if (!sameFrame) {
+                lastBearingFrame = { video, media, url: request.url, generation, counted: presented > 0, frame };
+                live = bearingPixels(video, request.width, request.height, areas, edge);
+            }
+        }
+        return epoch ? { position, epoch, cached, live, ahead } : live;
+    }
 
+    function positionFrame(request) {
+        const video = current;
+        if (!video?.isConnected || video.readyState < 2 || video.ended || video.seeking || document.hidden ||
+            reportedVideo !== video || reportedSource !== video.currentSrc || reportedPart !== partKey() ||
+            request?.url !== location.href || request.mediaRevision !== mediaRevision ||
+            request.width !== video.videoWidth || request.height !== video.videoHeight) return null;
+        const area = request.area;
+        if (!area || ![area.x, area.y, area.width, area.height].every(Number.isFinite) ||
+            area.x <= -.5 || area.y <= -.5 || area.x >= 1 || area.y >= 1 ||
+            area.width <= 0 || area.height <= 0 || area.width > 1 || area.height > 2) return null;
+
+        const time = video.currentTime;
+        const edge = 212;
+        try {
+            if (!positionSurface) {
+                positionSurface = document.createElement('canvas');
+                positionSurface.width = positionSurface.height = edge;
+                positionContext = positionSurface.getContext('2d', { willReadFrequently: true });
+            }
+            positionContext.clearRect(0, 0, edge, edge);
+            drawCrop(positionContext, video, request.width, request.height, area, edge, 0);
+            const rgba = positionContext.getImageData(0, 0, edge, edge).data;
+            const gray = new Uint8Array(edge * edge);
+            for (let i = 0, j = 0; i < gray.length; i++, j += 4)
+                gray[i] = (77 * rgba[j] + 150 * rgba[j + 1] + 29 * rgba[j + 2]) >> 8;
+            return { time, pixels: encodePixels(gray) };
+        } catch {
+            positionSurface = positionContext = null;
+            return null;
+        }
+    }
+
+    function bearingPixels(image, width, sourceHeight, areas, edge) {
         // Keep the two crops independently resampled, but read/encode one atlas from a single script task.
         const height = edge * areas.length;
         try {
@@ -366,7 +450,7 @@
             }
             bearingContext ??= bearingSurface.getContext('2d', { willReadFrequently: true });
             bearingContext.clearRect(0, 0, edge, height);
-            for (const [index, area] of areas.entries()) drawCrop(bearingContext, video, area, edge, index * edge);
+            for (const [index, area] of areas.entries()) drawCrop(bearingContext, image, width, sourceHeight, area, edge, index * edge);
             return encodePixels(bearingContext.getImageData(0, 0, edge, height).data);
         } catch {
             // A tainted canvas stays tainted until discarded or resized.
@@ -450,13 +534,14 @@
         },
         sample() { report('sample'); },
         frameBatch,
+        positionFrame,
         frame(area) {
             if (!current || current.readyState < 2 || !area || !current.videoWidth || !current.videoHeight) return null;
             const edge = Math.max(8, Math.min(160, Number(area.edge) || 96));
             const surface = document.createElement('canvas'); surface.width = surface.height = edge;
             try {
                 const context = surface.getContext('2d', { willReadFrequently: true });
-                drawCrop(context, current, area, edge, 0);
+                drawCrop(context, current, current.videoWidth, current.videoHeight, area, edge, 0);
                 return encodePixels(context.getImageData(0, 0, edge, edge).data);
             } catch { return null; }
         }
@@ -471,11 +556,13 @@
         discover(); style();
         setInterval(() => {
             discover();
+            bufferedBearing?.expire();
             checkResumePlayback(true);
             if (!configured && current?.readyState >= 2) report('heartbeat');
             else if (compact || subtitles) report('subtitle', true);
         }, 700);
     }
+    document.addEventListener('visibilitychange', () => { if (document.hidden) bufferedBearing?.suspend(); });
     if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', start, { once: true });
     else start();
 })();

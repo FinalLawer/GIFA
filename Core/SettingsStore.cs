@@ -101,7 +101,7 @@ public sealed class SettingsStore
         ResumeOnLaunch = Boolean(root, nameof(AppSettings.ResumeOnLaunch), true),
         Pinned = Boolean(root, nameof(AppSettings.Pinned), true),
         HoverFade = Boolean(root, nameof(AppSettings.HoverFade), true),
-        LeanPage = Boolean(root, nameof(AppSettings.LeanPage)),
+        LeanPage = Boolean(root, nameof(AppSettings.LeanPage), true),
         Volume = Number(root, nameof(AppSettings.Volume), .6),
         Muted = Boolean(root, nameof(AppSettings.Muted), true),
         Rate = Number(root, nameof(AppSettings.Rate), 1),
@@ -111,6 +111,8 @@ public sealed class SettingsStore
         EnableSubtitle = Boolean(root, nameof(AppSettings.EnableSubtitle)),
         EnableBearing = Boolean(root, nameof(AppSettings.EnableBearing)),
         EnableViewBearing = Boolean(root, nameof(AppSettings.EnableViewBearing)),
+        EnableFutureRoute = Boolean(root, nameof(AppSettings.EnableFutureRoute)),
+        FutureRouteMapFolder = Text(root, nameof(AppSettings.FutureRouteMapFolder)),
         ShowBearingLayoutPicker = Boolean(root, nameof(AppSettings.ShowBearingLayoutPicker), true),
         EnableGamepad = Boolean(root, nameof(AppSettings.EnableGamepad)),
         EnableAutoStory = Boolean(root, nameof(AppSettings.EnableAutoStory)),
@@ -217,6 +219,9 @@ public sealed class SettingsStore
         settings.DanmakuSpeed = Clamp(settings.DanmakuSpeed, AppSettings.MinimumDanmakuSpeed, AppSettings.MaximumDanmakuSpeed, 1);
         settings.DanmakuCoverage = AppSettings.NormalizeDanmakuCoverage(settings.DanmakuCoverage);
         settings.PlayerBounds = SanitizeBounds(settings.PlayerBounds);
+        if (settings.FutureRouteMapFolder is { } mapFolder &&
+            (!Path.IsPathFullyQualified(mapFolder) || mapFolder.Any(char.IsControl)))
+            settings.FutureRouteMapFolder = null;
 
         var shortcuts = new Dictionary<string, string>(StringComparer.Ordinal);
         if (settings.Shortcuts is not null)

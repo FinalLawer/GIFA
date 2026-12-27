@@ -10,18 +10,25 @@ namespace Gifa.Playback;
 
 internal sealed record VideoSample(string Kind, string Url, string Title, int Ready, double Position, double Duration,
     bool Playing, bool Ended, bool Seeking, double Volume, bool Muted, double Rate,
-    int Width, int Height, int Error, int Frames, int Dropped, string Subtitle);
+    int Width, int Height, int Error, int Frames, int Dropped, string Subtitle)
+{
+    public int MediaRevision { get; init; }
+    public bool? MediaMatchesPart { get; init; }
+}
 
 internal sealed class BrowserPlayer : IDisposable
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly Lazy<Task<string>> Bridge = new(async () =>
+        (await ReadScriptAsync("Gifa.BearingBuffer.js")) + "\n" + await ReadScriptAsync("Gifa.VideoBridge.js"));
+
+    private static async Task<string> ReadScriptAsync(string name)
     {
-        using var stream = typeof(BrowserPlayer).Assembly.GetManifestResourceStream("Gifa.VideoBridge.js")
+        using var stream = typeof(BrowserPlayer).Assembly.GetManifestResourceStream(name)
             ?? throw new IOException("播放桥接资源缺失");
         using var reader = new StreamReader(stream);
         return await reader.ReadToEndAsync();
-    });
+    }
     private readonly WebSession session;
     private readonly AppSettings settings;
     private readonly NativeVideoWindow window;
@@ -188,7 +195,9 @@ internal sealed class BrowserPlayer : IDisposable
             var core = created.CoreWebView2;
             WebSession.Secure(core);
             core.ProcessFailed += OnProcessFailed;
-            await core.AddScriptToExecuteOnDocumentCreatedAsync(await Bridge.Value);
+            var captureAtStart = settings.EnableBearing || settings.EnableViewBearing ? "true" : "false";
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                $"(() => {{\nconst gifaBearingAtStart = {captureAtStart};\n{await Bridge.Value}\n}})();");
             if (disposed) throw new ObjectDisposedException(nameof(BrowserPlayer));
             if (!ReferenceEquals(controller, created)) throw new InvalidOperationException("播放页进程已退出，请重试。");
             core.NavigationStarting += OnNavigation;

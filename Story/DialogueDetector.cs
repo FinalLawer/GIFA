@@ -22,6 +22,8 @@ internal sealed class DialogueDetector
     private readonly IconTemplate dialogue = new("disabled_ui.png", .86);
     private readonly IconTemplate interactKey = new("F.png", .86);
     private readonly IconTemplate exclamationIcon = new("icon_exclamation.png", .84);
+    // The white speech bubble has the same mark in reverse contrast, without the gold ring.
+    private readonly IconTemplate whiteExclamationIcon = new("icon_exclamation.png", .79, crop: new(8, 0, 11, 26), darkMark: true);
     private readonly IconTemplate optionIcon = new("icon_option.png", .84, border: 1);
     private readonly IconTemplate dailyIcon = new("icon_daily_reward.png", .84);
     private readonly IconTemplate expeditionIcon = new("icon_explore.png", .84);
@@ -53,6 +55,12 @@ internal sealed class DialogueDetector
 
         using var choiceImage = new Bitmap(ChoiceSize.Width, ChoiceSize.Height, PixelFormat.Format32bppRgb);
         Capture(choiceArea, choiceImage);
+        return await ReadChoices(choiceImage, choiceArea, scale, dailyAvailable, expeditionAvailable);
+    }
+
+    internal async Task<StoryAction?> ReadChoices(Bitmap choiceImage, Rectangle choiceArea, double scale,
+        bool dailyAvailable, bool expeditionAvailable)
+    {
         var choices = ReadGray(choiceImage, choicePixels);
         var choiceBounds = new Rectangle(Point.Empty, ChoiceSize);
 
@@ -71,15 +79,23 @@ internal sealed class DialogueDetector
 
         var expedition = expeditionIcon.Find(choices, iconBounds);
         var quest = exclamationIcon.Find(choices, iconBounds);
+        Point? whiteQuest = null;
+        if (optionCount > 0)
+        {
+            var bubbleColumn = new Rectangle(options[0].X - 16, 0, 32, ChoiceSize.Height);
+            bubbleColumn.Intersect(choiceBounds);
+            whiteQuest = whiteExclamationIcon.Find(choices, bubbleColumn);
+        }
         if (optionCount == 0 && daily is null && expedition is null && quest is null)
             return interactKey.Find(choices, InteractKeyArea) is not null
                 ? new(StoryActionKind.Interact)
                 : new(StoryActionKind.Advance);
 
-        var candidates = new List<Choice>(optionCount + 3);
+        var candidates = new List<Choice>(optionCount + 4);
         AddCandidate(daily, StoryStep.DailyReward);
         AddCandidate(expedition, StoryStep.ExpeditionCollect);
         AddCandidate(quest, questChoice: true);
+        AddCandidate(whiteQuest, questChoice: true);
         for (var i = 0; i < optionCount; i++)
             AddCandidate(options[i]);
         candidates.Sort((left, right) => left.Position.Y.CompareTo(right.Position.Y));
@@ -289,19 +305,24 @@ internal sealed class DialogueDetector
         private readonly int[] contrastIndices;
         private readonly double comparison;
         private readonly double contrastFloor;
+        private readonly bool darkMark;
 
-        internal IconTemplate(string name, double threshold, int border = 0)
+        internal IconTemplate(string name, double threshold, int border = 0, Rectangle? crop = null, bool darkMark = false)
         {
             using var stream = typeof(IconTemplate).Assembly.GetManifestResourceStream("Gifa.Story." + name)
                 ?? throw new InvalidOperationException("Missing dialogue icon " + name);
-            using var image = new Bitmap(stream);
+            using var source = new Bitmap(stream);
+            using var glyph = crop is { } rectangle ? source.Clone(rectangle, PixelFormat.Format32bppArgb) : null;
+            var image = glyph ?? source;
+            this.darkMark = darkMark;
             size = image.Size;
             var gray = new byte[size.Width * size.Height];
             for (var y = 0; y < size.Height; y++)
                 for (var x = 0; x < size.Width; x++)
                 {
                     var pixel = image.GetPixel(x, y);
-                    gray[y * size.Width + x] = Luma(pixel.R, pixel.G, pixel.B);
+                    var luma = Luma(pixel.R, pixel.G, pixel.B);
+                    gray[y * size.Width + x] = darkMark ? (byte)(255 - luma) : luma;
                 }
 
             // Smooth sharp template edges to tolerate resampling at smaller game resolutions.
@@ -359,9 +380,10 @@ internal sealed class DialogueDetector
                 for (var x = area.Left; x <= area.Right - size.Width; x++)
                 {
                     var origin = y * frame.Stride + x;
+                    var background = pixels[origin + light1] + pixels[origin + light2];
+                    if (darkMark && background < 360) continue;
                     // Reject low-contrast candidates before computing normalized correlation.
-                    if (pixels[origin + light1] + pixels[origin + light2] - pixels[origin + dark1] -
-                        pixels[origin + dark2] < contrastFloor) continue;
+                    if (background - pixels[origin + dark1] - pixels[origin + dark2] < contrastFloor) continue;
                     if (Matches(pixels, origin, offsets))
                     {
                         matches[matchCount++] = new(x + size.Width / 2, y + size.Height / 2);

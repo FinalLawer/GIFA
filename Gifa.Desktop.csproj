@@ -23,6 +23,9 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" GeneratePathProperty="true" />
+    <PackageReference Include="OpenCvSharp4" Version="4.14.0.20261127" />
+    <PackageReference Include="OpenCvSharp4.runtime.win.slim" Version="4.14.0.20261127" />
+    <EmbeddedResource Include="Playback\BearingBuffer.js" LogicalName="Gifa.BearingBuffer.js" />
     <EmbeddedResource Include="Playback\VideoBridge.js" LogicalName="Gifa.VideoBridge.js" />
     <EmbeddedResource Include="Story\Assets\*.png" LogicalName="Gifa.Story.%(Filename)%(Extension)" />
     <Resource Include="Assets\brand-mark.png" />
@@ -31,6 +34,7 @@
   <Target Name="CollectPublishLicenses" AfterTargets="ComputeFilesToPublish">
     <ItemGroup>
       <ResolvedFileToPublish Include="LICENSES\MIT-legacy.txt" RelativePath="LICENSES\MIT-legacy.txt" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="LICENSES\Apache-2.0.txt" RelativePath="LICENSES\Apache-2.0.txt" CopyToPublishDirectory="PreserveNewest" />
       <ResolvedFileToPublish Include="$(PkgMicrosoft_Web_WebView2)\LICENSE.txt" RelativePath="LICENSES\WebView2-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
       <ResolvedFileToPublish Include="$(PkgMicrosoft_Web_WebView2)\NOTICE.txt" RelativePath="LICENSES\WebView2-NOTICE.txt" CopyToPublishDirectory="PreserveNewest" />
       <_CoreLicensePack Include="@(ResolvedRuntimePack)" Condition="'$(SelfContained)' == 'true' and '%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'" />

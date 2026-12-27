@@ -46,7 +46,7 @@ internal sealed class BearingSettingsPanel : StackPanel
         this.settings = settings;
         this.preferences = preferences;
 
-        Children.Add(SettingsRows.Heading("视频里的小地图", SettingsIcon.Target));
+        var layout = new StackPanel();
         var picker = new WrapPanel();
         var pickerLabel = SettingsRows.Text("视频布局");
         pickerLabel.FontWeight = FontWeights.Medium;
@@ -70,7 +70,7 @@ internal sealed class BearingSettingsPanel : StackPanel
             layer.PresetChanged("已设置启动默认布局。", reset: false);
         });
         AddToRow(picker, makeDefault);
-        Children.Add(picker);
+        layout.Children.Add(picker);
 
         var actions = new WrapPanel();
         add = Button("新增布局", () => ShowNameForm(NameMode.Create));
@@ -78,7 +78,7 @@ internal sealed class BearingSettingsPanel : StackPanel
         rename = Button("重命名", () => ShowNameForm(NameMode.Rename));
         remove = Button("删除布局", Remove, style: "DangerButton");
         foreach (var button in new[] { add, calibrate, rename, remove }) AddToRow(actions, button);
-        Children.Add(actions);
+        layout.Children.Add(actions);
 
         AutomationProperties.SetName(name, "布局名称");
         name.PreviewKeyDown += (_, args) =>
@@ -89,10 +89,10 @@ internal sealed class BearingSettingsPanel : StackPanel
         submitName = Button("去框选", SubmitName);
         cancelName = Button("取消", () => { HideNameForm(); add.Focus(); }, style: "QuietButton");
         foreach (var element in new FrameworkElement[] { name, submitName, cancelName }) AddToRow(nameForm, element);
-        Children.Add(nameForm);
+        layout.Children.Add(nameForm);
         detail.Margin = new Thickness(0, 8, 0, 0);
         AutomationProperties.SetLiveSetting(detail, AutomationLiveSetting.Polite);
-        Children.Add(detail);
+        layout.Children.Add(detail);
 
         var tools = new StackPanel();
         var toolActions = new WrapPanel();
@@ -108,14 +108,13 @@ internal sealed class BearingSettingsPanel : StackPanel
         foreach (var button in new[] { recenter, dump, openDump }) AddToRow(toolActions, button, top: 5);
         tools.Children.Add(toolActions);
         var disclosure = SettingsRows.Details("识别工具", tools);
-        disclosure.Margin = new Thickness(0, 8, 0, 0);
-        Children.Add(disclosure);
+        disclosure.Margin = new Thickness(0, 4, 0, 0);
+        layout.Children.Add(disclosure);
+        Children.Add(SettingsRows.Section("视频里的小地图", "target", layout));
 
-        var markerHeading = SettingsRows.Heading("游戏里的标记", SettingsIcon.Compass);
-        markerHeading.Margin = new Thickness(0, 20, 0, 0);
-        Children.Add(markerHeading);
-        Children.Add(SettingsRows.SwitchRow("显示方位箭头", SettingsRows.Text("显示角色的行进方向，关掉时停止识别角色箭头。", muted: true, size: 12), out var arrowSwitch));
-        Children.Add(SettingsRows.SwitchRow("显示镜头朝向绿弧", SettingsRows.Text("从视频小地图识别镜头朝向，关掉时停止扇形扫描。", muted: true, size: 12), out var viewSwitch));
+        var marker = new StackPanel();
+        marker.Children.Add(SettingsRows.SwitchRow("显示方位箭头", SettingsRows.Text("显示角色的行进方向，关掉时停止识别角色箭头。", muted: true, size: 12), out var arrowSwitch));
+        marker.Children.Add(SettingsRows.SwitchRow("显示镜头朝向绿弧", SettingsRows.Text("从视频小地图识别镜头朝向，关掉时停止扇形扫描。", muted: true, size: 12), out var viewSwitch));
         (arrow, view) = (arrowSwitch, viewSwitch);
         arrow.Click += (_, _) => ChangeOptions();
         view.Click += (_, _) => ChangeOptions();
@@ -139,20 +138,70 @@ internal sealed class BearingSettingsPanel : StackPanel
             resizePending = resizing;
             layer.ResizeMarker(radius, persist: !resizing);
         };
-        SizeChanged += (_, args) =>
+        marker.SizeChanged += (_, args) =>
         {
             if (!args.WidthChanged) return;
             double width = args.NewSize.Width;
             sizeControl.Width = Math.Clamp(width * .52, 80, width >= 748 ? 340 : 210);
         };
-        Children.Add(SettingsRows.Row("标记大小", sizeControl));
+        marker.Children.Add(SettingsRows.Row("标记大小", sizeControl));
         place = Button("摆放方位标记 ›", Place, small: false);
         AutomationProperties.SetName(place, "摆放方位标记");
-        Children.Add(SettingsRows.Row("屏幕位置", place, "直接拖动桌面圆环，滚轮调大小，再锁定位置。"));
+        marker.Children.Add(SettingsRows.Row("屏幕位置", place, "直接拖动桌面圆环，滚轮调大小，再锁定位置。", separator: false));
+        Children.Add(SettingsRows.Section("游戏里的标记", "bearing", marker));
+        Children.Add(GuidePositionSettings());
 
         Loaded += (_, _) => { layer.LayoutChanged += RefreshLayout; Refresh(); };
         Unloaded += (_, _) => { layer.LayoutChanged -= RefreshLayout; FinishResize(); };
         Refresh();
+    }
+
+    private SettingsSection GuidePositionSettings()
+    {
+        var position = new StackPanel();
+        position.Children.Add(SettingsRows.SwitchRow("在游戏小地图上标记博主位置",
+            SettingsRows.Text("黄点随视频更新。沿用上方标定，原神小地图请设为固定朝向。", muted: true, size: 12), out var toggle));
+        toggle.IsChecked = settings.EnableFutureRoute;
+        toggle.Click += (_, _) =>
+        {
+            settings.EnableFutureRoute = toggle.IsChecked == true;
+            layer.OptionsChanged();
+        };
+
+        var positionStatus = SettingsRows.Text(layer.GuidePosition.Status, muted: true, size: 12);
+        positionStatus.Margin = new Thickness(2, 8, 0, 0);
+        AutomationProperties.SetLiveSetting(positionStatus, AutomationLiveSetting.Polite);
+        void RefreshStatus(string message) => positionStatus.Text = message;
+        Loaded += (_, _) => { layer.GuidePosition.StatusChanged += RefreshStatus; RefreshStatus(layer.GuidePosition.Status); };
+        Unloaded += (_, _) => layer.GuidePosition.StatusChanged -= RefreshStatus;
+        position.Children.Add(positionStatus);
+
+        var actions = new WrapPanel();
+        var notice = SettingsRows.Text("", muted: true, size: 12);
+        var import = SettingsRows.Button("导入路线文件");
+        import.Click += async (_, _) =>
+        {
+            var dialog = new OpenFileDialog { Title = "导入 BetterGI 视频路线", Filter = "视频路线 (*.json)|*.json" };
+            if (Window.GetWindow(this) is not { } owner || dialog.ShowDialog(owner) != true) return;
+            import.IsEnabled = false;
+            try { notice.Text = await layer.GuidePosition.ImportAsync(dialog.FileName); }
+            finally { import.IsEnabled = true; }
+        };
+        var atlas = SettingsRows.Button("选择底图目录");
+        atlas.ToolTip = "导入路线时使用，可选 BetterGI 安装目录或 Assets\\Map。";
+        atlas.Click += (_, _) =>
+        {
+            var dialog = new OpenFolderDialog { Title = "选择 BetterGI 安装目录或底图目录" };
+            if (Window.GetWindow(this) is not { } owner || dialog.ShowDialog(owner) != true) return;
+            var selected = layer.GuidePosition.SelectAtlas(dialog.FolderName);
+            notice.Text = selected ? "已选择 BetterGI 底图。" : "该目录下未找到 BetterGI 的 Assets\\Map。";
+            if (selected) layer.OptionsChanged();
+        };
+        AddToRow(actions, import);
+        AddToRow(actions, atlas);
+        position.Children.Add(actions);
+        position.Children.Add(notice);
+        return SettingsRows.Section("博主位置", "target", position);
     }
 
     private void ChangeOptions()

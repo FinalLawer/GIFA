@@ -50,10 +50,9 @@ internal sealed class GamepadLayer : IDisposable
     internal FrameworkElement SettingsPanel()
     {
         dispatcher.VerifyAccess();
-        var panel = new StackPanel { Margin = new Thickness(0, 20, 0, 0) };
+        var panel = new StackPanel();
         var reset = SettingsRows.Button("恢复默认");
         AutomationProperties.SetName(reset, "恢复默认手柄映射");
-        panel.Children.Add(SettingsRows.Heading("手柄快捷键", SettingsIcon.Compass, reset));
 
         var devices = SettingsRows.Text("正在检测手柄…", muted: true, size: 12);
         AutomationProperties.SetLiveSetting(devices, AutomationLiveSetting.Polite);
@@ -115,7 +114,7 @@ internal sealed class GamepadLayer : IDisposable
                 var action = GamepadBindings.Choices[menu.SelectedIndex].Action;
                 if (action != bindings[sector] && !SaveBindings(bindings.With(sector, action))) RefreshSelections();
             };
-            rows.Children.Add(SettingsRows.Rule(row, 40));
+            rows.Children.Add(SettingsRows.Rule(row, 40, separator: false));
         }
         body.SizeChanged += (_, args) =>
         {
@@ -130,8 +129,12 @@ internal sealed class GamepadLayer : IDisposable
             Grid.SetColumnSpan(rows, sideBySide ? 1 : 2);
             rows.Columns = twoColumns ? 2 : 1;
             for (int index = 0; index < rows.Children.Count; index++)
-                ((FrameworkElement)rows.Children[index]).Margin = !twoColumns ? new Thickness(0) :
+            {
+                var row = (Border)rows.Children[index];
+                row.BorderThickness = index < rows.Columns ? default : new Thickness(0, 1, 0, 0);
+                row.Margin = !twoColumns ? new Thickness(0) :
                     index % 2 == 0 ? new Thickness(0, 0, 12, 0) : new Thickness(12, 0, 0, 0);
+            }
             double listWidth = width - (sideBySide ? GamepadDiscPreview.Extent + 16 : 0);
             double columnWidth = twoColumns ? (listWidth - 24) / 2 : listWidth;
             foreach (var menu in selections) menu.Width = Math.Clamp(columnWidth - 30, 52, 230);
@@ -143,7 +146,7 @@ internal sealed class GamepadLayer : IDisposable
         RefreshSelections();
         reset.Click += (_, _) => { if (!disposed && SaveBindings(GamepadBindings.Defaults())) RefreshSelections(); };
         RefreshStatus();
-        return panel;
+        return SettingsRows.Section("手柄快捷键", "bearing", panel, reset);
     }
 
     internal void Update(BrowserPlayer? player)

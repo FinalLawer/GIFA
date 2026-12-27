@@ -8,7 +8,7 @@
         Background="{DynamicResource ChromeBrush}" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"
         FontSize="13" UseLayoutRounding="True" SnapsToDevicePixels="True">
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="34" ResizeBorderThickness="5" GlassFrameThickness="0" UseAeroCaptionButtons="False" />
+        <shell:WindowChrome CaptionHeight="34" ResizeBorderThickness="5" CornerRadius="9" GlassFrameThickness="0" UseAeroCaptionButtons="False" />
     </shell:WindowChrome.WindowChrome>
     <Window.Resources>
         <Style x:Key="Tip" TargetType="TextBlock">
@@ -86,20 +86,6 @@
                 </ControlTemplate.Triggers>
             </ControlTemplate></Setter.Value></Setter>
         </Style>
-        <Style x:Key="SettingCard" TargetType="GroupBox">
-            <Setter Property="BorderThickness" Value="0" /><Setter Property="Margin" Value="0,0,0,20" />
-            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="GroupBox">
-                <StackPanel>
-                    <Border BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="0,0,0,1" MinHeight="34" Padding="2,0,0,7">
-                        <DockPanel LastChildFill="True">
-                            <ui:LineIcon Symbol="{TemplateBinding Tag}" Margin="0,0,7,0" Width="15" Height="15" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
-                            <ContentPresenter ContentSource="Header" VerticalAlignment="Center" TextElement.FontWeight="SemiBold" TextElement.Foreground="{DynamicResource TextBrush}" />
-                        </DockPanel>
-                    </Border>
-                    <ContentPresenter />
-                </StackPanel>
-            </ControlTemplate></Setter.Value></Setter>
-        </Style>
         <Style x:Key="SettingLine" TargetType="Border">
             <Setter Property="MinHeight" Value="46" /><Setter Property="Padding" Value="2,8" />
             <Setter Property="BorderBrush" Value="{DynamicResource SeparatorBrush}" /><Setter Property="BorderThickness" Value="0,0,0,1" />
@@ -110,8 +96,9 @@
         </Style>
         <Style x:Key="SettingSwitch" TargetType="CheckBox">
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}" /><Setter Property="Cursor" Value="Hand" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
-                <Border x:Name="Row" MinHeight="46" Background="Transparent" BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="0,0,0,1" Padding="2,8">
+                <Border x:Name="Row" MinHeight="46" Background="Transparent" BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="2,8">
                     <DockPanel LastChildFill="True">
                         <Border x:Name="Track" Width="32" Height="18" CornerRadius="9" Background="{DynamicResource SwitchOffBrush}"
                                 DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0">
@@ -128,31 +115,15 @@
                     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Track" Property="Opacity" Value="0.45" /></Trigger>
                 </ControlTemplate.Triggers>
             </ControlTemplate></Setter.Value></Setter>
-        </Style>
-        <Style x:Key="HelpExpander" TargetType="Expander">
-            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" /><Setter Property="FontSize" Value="12" />
-            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Expander">
-                <StackPanel>
-                    <ToggleButton HorizontalAlignment="Left" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
-                                  Content="{TemplateBinding Header}" Foreground="{TemplateBinding Foreground}">
-                        <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
-                            <Border Padding="0,3" Background="Transparent" Cursor="Hand">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path x:Name="Arrow" Width="7" Height="7" Margin="0,0,5,0" VerticalAlignment="Center" Fill="{TemplateBinding Foreground}" Stretch="Fill" Data="M0,0 L6,3.5 L0,7Z" />
-                                    <ContentPresenter VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Border>
-                            <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="RenderTransform"><Setter.Value><RotateTransform Angle="90" CenterX="3.5" CenterY="3.5" /></Setter.Value></Setter></Trigger></ControlTemplate.Triggers>
-                        </ControlTemplate></ToggleButton.Template>
-                    </ToggleButton>
-                    <ContentPresenter x:Name="Body" Visibility="Collapsed" Margin="0,4,0,4" />
-                </StackPanel>
-                <ControlTemplate.Triggers><Trigger Property="IsExpanded" Value="True"><Setter TargetName="Body" Property="Visibility" Value="Visible" /></Trigger></ControlTemplate.Triggers>
-            </ControlTemplate></Setter.Value></Setter>
+            <Style.Triggers>
+                <Trigger Property="BorderThickness" Value="0">
+                    <Setter Property="FocusVisualStyle" Value="{StaticResource ConsoleFocusVisual}" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
     </Window.Resources>
     <Grid x:Name="Root">
-        <Grid x:Name="Shell" Margin="0,0,8,8">
+        <Grid x:Name="Shell">
             <Grid.ColumnDefinitions><ColumnDefinition x:Name="SidebarColumn" Width="48" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
             <DockPanel x:Name="Sidebar" Background="{DynamicResource ChromeBrush}">
                 <Grid x:Name="RailHead" DockPanel.Dock="Top">
@@ -175,7 +146,7 @@
                         <RadioButton x:Name="BearingNavigation" Tag="bearing" Content="方位标定" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="方位标定" Checked="PageSelected" />
                         <RadioButton Tag="player" Content="浮窗设置" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="浮窗设置" Checked="PageSelected" />
                         <RadioButton x:Name="ShortcutsNavigation" Tag="shortcuts" Content="快捷键" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="快捷键" Checked="PageSelected" />
-                        <RadioButton x:Name="AssistanceNavigation" Tag="assistance" Content="辅助操作" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" Margin="0,6,0,2" ToolTip="辅助操作" Checked="PageSelected" />
+                    <RadioButton x:Name="AssistanceNavigation" Tag="assistance" Content="辅助操作" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="辅助操作" Checked="PageSelected" />
                     </StackPanel>
                     <Grid DockPanel.Dock="Bottom">
                         <RadioButton Tag="settings" Content="设置" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="设置" Checked="PageSelected" />
@@ -184,8 +155,8 @@
                     </Grid>
                 </DockPanel>
             </DockPanel>
-            <Border x:Name="Workspace" Grid.Column="1" BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="1,0,1,1"
-                    Background="{DynamicResource BackgroundBrush}" CornerRadius="0,0,9,9">
+            <Border x:Name="Workspace" Grid.Column="1" BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="1,0,0,0"
+                    Background="{DynamicResource BackgroundBrush}">
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="40" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                     <Border BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="0,0,0,1" Background="{DynamicResource BackgroundBrush}">
@@ -318,7 +289,7 @@
                                         </DockPanel>
                                     </Border>
                                 </Grid>
-                                <Border x:Name="DetailPane" Grid.Column="1" Background="{DynamicResource DetailBrush}" BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="1,0,0,0" CornerRadius="0,0,8,0">
+                                <Border x:Name="DetailPane" Grid.Column="1" Background="{DynamicResource DetailBrush}" BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="1,0,0,0">
                                     <DockPanel>
                                         <Border DockPanel.Dock="Top" MinHeight="43" Padding="16,0" BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="0,0,0,1">
                                             <TextBlock Text="详情" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -378,9 +349,9 @@
                         </ScrollViewer>
                         <ContentControl x:Name="FirstGuide" Grid.Row="1" Focusable="False" HorizontalAlignment="Center" VerticalAlignment="Center"
                                         Visibility="{Binding Visibility, ElementName=GuidePage}" />
-                        <ScrollViewer x:Name="PlayerPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-                            <StackPanel Margin="18,16,18,4" MaxWidth="940">
-                                <GroupBox Style="{StaticResource SettingCard}" Header="窗口行为" Tag="player">
+                        <ScrollViewer x:Name="PlayerPage" Grid.Row="1" Style="{StaticResource SettingsPageScroll}" Visibility="Collapsed">
+                            <StackPanel Margin="18,16,18,14" MaxWidth="940">
+                                <ui:SettingsSection Style="{StaticResource SettingsSection}" Header="窗口行为" Tag="player">
                                     <StackPanel>
                                         <CheckBox x:Name="ResumePreference" Tag="resume" Style="{StaticResource SettingSwitch}" Click="LauncherPreferenceChanged" AutomationProperties.Name="启动时续播">
                                             <StackPanel><TextBlock Text="启动时续播" FontWeight="SemiBold" /><TextBlock Text="打开助手时继续上次看的分 P。" Style="{StaticResource Tip}" Margin="0,2,0,0" /></StackPanel>
@@ -388,8 +359,8 @@
                                         <CheckBox x:Name="Immersion" Tag="video" Style="{StaticResource SettingSwitch}" Click="ImmersionClicked" AutomationProperties.Name="纯视频沉浸模式">
                                             <StackPanel><TextBlock Text="纯视频沉浸模式" FontWeight="SemiBold" /><TextBlock x:Name="ImmersionHint" Style="{StaticResource Tip}" Margin="0,2,0,0" /></StackPanel>
                                         </CheckBox>
-                                        <CheckBox x:Name="LeanPage" Tag="sliders" Style="{StaticResource SettingSwitch}" Click="LeanPageChanged" AutomationProperties.Name="轻量网页渲染（试验）">
-                                            <StackPanel><TextBlock Text="轻量网页渲染（试验）" FontWeight="SemiBold" /><TextBlock Text="隐藏播放器外的推荐等区域，保留播放控件和画质选择。无需重开浮窗。" Style="{StaticResource Tip}" Margin="0,2,0,0" /></StackPanel>
+                                    <CheckBox x:Name="LeanPage" Tag="sliders" Style="{StaticResource SettingSwitch}" Click="LeanPageChanged" AutomationProperties.Name="轻量网页渲染优化">
+                                        <StackPanel><TextBlock Text="轻量网页渲染优化" FontWeight="SemiBold" /><TextBlock Text="隐藏播放器外的推荐等区域，保留播放控件和画质选择。无需重开浮窗。" Style="{StaticResource Tip}" Margin="0,2,0,0" /></StackPanel>
                                         </CheckBox>
                                         <CheckBox x:Name="Fade" Tag="eye" Style="{StaticResource SettingSwitch}" Click="PlaybackPreferenceChanged" AutomationProperties.Name="鼠标移入自动变淡">
                                             <StackPanel><TextBlock Text="鼠标移入自动变淡" FontWeight="SemiBold" /><TextBlock Text="沉浸模式下，鼠标移入时降至 10% 不透明度。" Style="{StaticResource Tip}" Margin="0,2,0,0" /></StackPanel>
@@ -412,13 +383,15 @@
                                         <CheckBox x:Name="Pin" Tag="pin" Style="{StaticResource SettingSwitch}" Click="PlaybackPreferenceChanged" AutomationProperties.Name="窗口置顶">
                                             <StackPanel><TextBlock Text="窗口置顶" FontWeight="SemiBold" /><TextBlock Text="浮窗保持在其他窗口上方。" Style="{StaticResource Tip}" Margin="0,2,0,0" /></StackPanel>
                                         </CheckBox>
-                                        <CheckBox x:Name="Pass" Tag="cursor" Style="{StaticResource SettingSwitch}" Click="PassClicked" AutomationProperties.Name="鼠标穿透">
+                                        <CheckBox x:Name="Pass" Tag="cursor" Style="{StaticResource SettingSwitch}" BorderThickness="0" Click="PassClicked" AutomationProperties.Name="鼠标穿透">
                                             <StackPanel><TextBlock Text="鼠标穿透" FontWeight="SemiBold" /><TextBlock Text="让鼠标直接操作浮窗下方的窗口。" Style="{StaticResource Tip}" Margin="0,2,0,0" /></StackPanel>
                                         </CheckBox>
                                     </StackPanel>
-                                </GroupBox>
-                                <GroupBox Style="{StaticResource SettingCard}" Header="弹幕与字幕" Tag="video"><ContentControl x:Name="ProjectionSettings" /></GroupBox>
-                                <GroupBox Style="{StaticResource SettingCard}" Header="显示与声音" Tag="sliders">
+                                </ui:SettingsSection>
+                                <ui:SettingsSection Style="{StaticResource SettingsSection}" Header="弹幕与字幕" Tag="video">
+                                    <ContentControl x:Name="ProjectionSettings" />
+                                </ui:SettingsSection>
+                                <ui:SettingsSection Style="{StaticResource SettingsSection}" Header="显示与声音" Tag="sliders">
                                     <StackPanel>
                                         <Border Style="{StaticResource SettingLine}">
                                             <DockPanel><DockPanel DockPanel.Dock="Right" Width="340">
@@ -426,17 +399,17 @@
                                                 <Slider x:Name="OpacityControl" AutomationProperties.Name="不透明度" Minimum=".3" Maximum="1" TickFrequency=".01" IsSnapToTickEnabled="True" LargeChange=".05" ValueChanged="PlaybackPreferenceChanged" />
                                             </DockPanel><ui:LineIcon Symbol="eye" Style="{StaticResource SettingIcon}" /><TextBlock Text="不透明度" VerticalAlignment="Center" FontWeight="SemiBold" /></DockPanel>
                                         </Border>
-                                        <Border Style="{StaticResource SettingLine}">
+                                        <Border Style="{StaticResource SettingLine}" BorderThickness="0">
                                             <DockPanel><DockPanel DockPanel.Dock="Right" Width="340">
                                                 <TextBlock DockPanel.Dock="Right" Width="46" TextAlignment="Right" VerticalAlignment="Center" Style="{StaticResource Tip}" Text="{Binding ElementName=VolumeControl, Path=Value, StringFormat=P0}" />
                                                 <Slider x:Name="VolumeControl" AutomationProperties.Name="视频音量" Minimum="0" Maximum="1" TickFrequency=".01" IsSnapToTickEnabled="True" LargeChange=".05" ValueChanged="PlaybackPreferenceChanged" />
                                             </DockPanel><ui:LineIcon Symbol="volume" Style="{StaticResource SettingIcon}" /><TextBlock Text="视频音量" VerticalAlignment="Center" FontWeight="SemiBold" /></DockPanel>
                                         </Border>
                                     </StackPanel>
-                                </GroupBox>
-                                <GroupBox Style="{StaticResource SettingCard}" Header="播放倍速" Tag="play">
+                                </ui:SettingsSection>
+                                <ui:SettingsSection Style="{StaticResource SettingsSection}" Header="播放倍速" Tag="play">
                                     <StackPanel>
-                                        <Border Style="{StaticResource SettingLine}">
+                                        <Border Style="{StaticResource SettingLine}" BorderThickness="0">
                                             <DockPanel><ComboBox x:Name="HoldRateControl" Width="225" DockPanel.Dock="Right" SelectionChanged="PlaybackPreferenceChanged" AutomationProperties.Name="长按临时倍速" />
                                                 <ui:LineIcon Symbol="clock" Style="{StaticResource SettingIcon}" />
                                                 <StackPanel><TextBlock Text="长按临时倍速" FontWeight="SemiBold" /><TextBlock x:Name="HoldRateHint" Style="{StaticResource Tip}" Margin="0,2,0,0" /></StackPanel>
@@ -444,11 +417,11 @@
                                         </Border>
                                         <TextBlock x:Name="CycleRateHint" Style="{StaticResource Tip}" Margin="0,8,0,0" />
                                     </StackPanel>
-                                </GroupBox>
+                                </ui:SettingsSection>
                             </StackPanel>
                         </ScrollViewer>
-                        <ScrollViewer x:Name="ShortcutsPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-                            <StackPanel Margin="18,16,18,24" MaxWidth="940">
+                        <ScrollViewer x:Name="ShortcutsPage" Grid.Row="1" Style="{StaticResource SettingsPageScroll}" Visibility="Collapsed">
+                            <StackPanel Margin="18,16,18,14" MaxWidth="940">
                                 <TextBlock Text="点击键位后按下按键或鼠标侧键。录组合侧键时，先按住右键再按侧键。按 Esc 取消录制。" Style="{StaticResource Tip}" Margin="0,0,0,12" />
                                 <Border Padding="9,7" BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="1" Background="{DynamicResource FieldBrush}" CornerRadius="6" Margin="0,0,0,10">
                                     <DockPanel>
@@ -458,14 +431,16 @@
                                         <TextBlock x:Name="ShortcutStatus" Text="快捷键在浮窗启动后生效。" Style="{StaticResource Tip}" VerticalAlignment="Center" />
                                     </DockPanel>
                                 </Border>
-                                <GroupBox Style="{StaticResource SettingCard}" Tag="shortcuts">
-                                    <GroupBox.Header><DockPanel><Button Content="恢复默认" Click="ResetKeysClicked" DockPanel.Dock="Right" Height="28" MinHeight="28" Margin="0" />
-                                        <TextBlock Text="键盘与鼠标" VerticalAlignment="Center" /></DockPanel></GroupBox.Header>
+                                <ui:SettingsSection Style="{StaticResource SettingsSection}" Header="键盘与鼠标" Tag="shortcuts"
+                                                    Collapsed="KeyboardSettingsCollapsed">
+                                    <ui:SettingsSection.HeaderAction>
+                                        <Button Content="恢复默认" Click="ResetKeysClicked" Height="28" MinHeight="28" Margin="0" />
+                                    </ui:SettingsSection.HeaderAction>
                                     <StackPanel>
                                         <ItemsControl x:Name="KeyList" SizeChanged="KeyListResized">
                                             <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                             <ItemsControl.ItemTemplate><DataTemplate>
-                                                <Border Margin="0,0,12,0" BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="0,0,0,1" MinHeight="40">
+                                                <Border x:Name="Row" Margin="0,0,12,0" BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="0,1,0,0" MinHeight="40">
                                                     <DockPanel>
                                                         <Button Style="{StaticResource QuietButton}" DockPanel.Dock="Right" Click="RecordKeyClicked" Height="31" MinHeight="31" Padding="4,0" Margin="4,0,0,0"
                                                                 AutomationProperties.Name="{Binding Title, StringFormat='录制键位：{0}'}" ToolTip="点击后按键，按 Esc 取消，Backspace 清除"
@@ -473,36 +448,48 @@
                                                         <TextBlock Text="{Binding Title}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                                     </DockPanel>
                                                 </Border>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding Index}" Value="0">
+                                                        <Setter TargetName="Row" Property="BorderThickness" Value="0" />
+                                                    </DataTrigger>
+                                                    <MultiDataTrigger>
+                                                        <MultiDataTrigger.Conditions>
+                                                            <Condition Binding="{Binding Index}" Value="1" />
+                                                            <Condition Binding="{Binding Columns, RelativeSource={RelativeSource AncestorType=UniformGrid}}" Value="2" />
+                                                        </MultiDataTrigger.Conditions>
+                                                        <Setter TargetName="Row" Property="BorderThickness" Value="0" />
+                                                    </MultiDataTrigger>
+                                                </DataTemplate.Triggers>
                                             </DataTemplate></ItemsControl.ItemTemplate>
                                         </ItemsControl>
                                         <Expander Header="快捷键和游戏按键冲突时" Style="{StaticResource HelpExpander}" Margin="0,8,0,0">
                                             <TextBlock Text="单键、侧键和两个倍速动作会同时传给游戏。可以换成游戏里较少用的键。其他组合键由 GIFA 独占。" Style="{StaticResource Tip}" />
                                         </Expander>
                                     </StackPanel>
-                                </GroupBox>
+                                </ui:SettingsSection>
                                 <ContentControl x:Name="GamepadSettings" />
                             </StackPanel>
                         </ScrollViewer>
-                        <ScrollViewer x:Name="BearingPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-                            <ContentControl x:Name="BearingSettings" Margin="18,16,18,24" MaxWidth="940" />
+                        <ScrollViewer x:Name="BearingPage" Grid.Row="1" Style="{StaticResource SettingsPageScroll}" Visibility="Collapsed">
+                            <ContentControl x:Name="BearingSettings" Margin="18,16,18,14" MaxWidth="940" />
                         </ScrollViewer>
-                        <ScrollViewer x:Name="AssistancePage" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-                            <StackPanel Margin="18,16,18,24" MaxWidth="940">
-                                <GroupBox Style="{StaticResource SettingCard}" Header="原神" Tag="assistance">
-                                    <CheckBox x:Name="AutoStory" Tag="play" Style="{StaticResource SettingSwitch}" Click="AutoStoryChanged" AutomationProperties.Name="自动剧情">
+                        <ScrollViewer x:Name="AssistancePage" Grid.Row="1" Style="{StaticResource SettingsPageScroll}" Visibility="Collapsed">
+                            <StackPanel Margin="18,16,18,14" MaxWidth="940">
+                                <ui:SettingsSection Style="{StaticResource SettingsSection}" Header="原神" Tag="assistance">
+                                    <CheckBox x:Name="AutoStory" Tag="play" Style="{StaticResource SettingSwitch}" BorderThickness="0" Click="AutoStoryChanged" AutomationProperties.Name="自动剧情">
                                         <StackPanel>
                                             <TextBlock Text="自动剧情" FontWeight="SemiBold" />
                                             <TextBlock Text="原神在前台时快速推进对白并自动选择选项。可独立于视频浮窗运行。" Style="{StaticResource Tip}" />
                                             <TextBlock Text="开启后会自动领取每日委托奖励，并领取探索派遣奖励后重新派遣。" Style="{StaticResource Tip}" />
                                         </StackPanel>
                                     </CheckBox>
-                                </GroupBox>
+                                </ui:SettingsSection>
                             </StackPanel>
                         </ScrollViewer>
-                        <ScrollViewer x:Name="SettingsPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-                            <StackPanel Margin="18,16,18,24" MaxWidth="940">
-                                <GroupBox Style="{StaticResource SettingCard}" Header="外观" Tag="sliders">
-                                    <Border Style="{StaticResource SettingLine}">
+                        <ScrollViewer x:Name="SettingsPage" Grid.Row="1" Style="{StaticResource SettingsPageScroll}" Visibility="Collapsed">
+                            <StackPanel Margin="18,16,18,14" MaxWidth="940">
+                                <ui:SettingsSection Style="{StaticResource SettingsSection}" Header="外观" Tag="sliders">
+                                    <Border Style="{StaticResource SettingLine}" BorderThickness="0">
                                         <DockPanel>
                                             <Button x:Name="ThemeButton" DockPanel.Dock="Right" Click="ThemeClicked" Height="28" MinHeight="28" Margin="0" AutomationProperties.Name="切换为浅色">
                                                 <StackPanel Orientation="Horizontal"><ui:LineIcon x:Name="ThemeIcon" Symbol="sun" Width="15" Height="15" /><TextBlock x:Name="ThemeLabel" Text="切换为浅色" Margin="5,0,0,0" /></StackPanel>
@@ -510,7 +497,7 @@
                                             <TextBlock Text="启动器色调" VerticalAlignment="Center" FontWeight="SemiBold" />
                                         </DockPanel>
                                     </Border>
-                                </GroupBox>
+                                </ui:SettingsSection>
                                 <ContentControl x:Name="UpdateSettings" />
                             </StackPanel>
                         </ScrollViewer>

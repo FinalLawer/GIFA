@@ -55,6 +55,10 @@ SDK; WebView2 Runtime is provided separately by Microsoft. The distributed
 runtime/ LICENSES directory contains the notices from the bundled packages.
 These licenses do not replace GIFA's GPL-3.0-only license.
 
+Guide position matching uses OpenCvSharp (Copyright 2008–2026 shimat and contributors)
+and OpenCV (Copyright OpenCV contributors) under Apache License 2.0.
+Sources and notices: https://github.com/shimat/opencvsharp and https://opencv.org/license/
+
 The automatic dialogue feature uses the dialogue and option icon templates
 from Better Genshin Impact (babalae and contributors), licensed under GPLv3.
 The templates are included under Story/Assets, from the AutoSkip and AutoPick

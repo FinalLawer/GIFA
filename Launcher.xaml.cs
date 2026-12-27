@@ -36,6 +36,9 @@ public partial class Launcher : Window
     {
         this.host = host;
         InitializeComponent();
+        Root.SizeChanged += (_, _) => FitMaximizedShell();
+        LocationChanged += (_, _) => FitMaximizedShell();
+        DpiChanged += (_, _) => FitMaximizedShell();
         var work = SystemParameters.WorkArea;
         Width = Math.Round(Math.Min(1280, Math.Min(Math.Max(800, work.Width - 80), Math.Max(450, work.Height - 70) * 16 / 9)));
         Height = Math.Round(Width * 9 / 16);
@@ -133,8 +136,25 @@ public partial class Launcher : Window
 
     private void CaptionState()
     {
-        Shell.Margin = WindowState == WindowState.Maximized ? new Thickness(8, 8, 16, 16) : new Thickness(0, 0, 8, 8);
-        MaximizeIcon.Symbol = WindowState == WindowState.Maximized ? "restore" : "maximize";
+        var maximized = WindowState == WindowState.Maximized;
+        if (maximized) FitMaximizedShell();
+        else Shell.Margin = default;
+        MaximizeIcon.Symbol = maximized ? "restore" : "maximize";
+    }
+
+    private void FitMaximizedShell()
+    {
+        if (WindowState != WindowState.Maximized || PresentationSource.FromVisual(Root) is not HwndSource source) return;
+        // Fit the contents to the work area even when the maximized client area extends past it.
+        var work = System.Windows.Forms.Screen.FromHandle(source.Handle).WorkingArea;
+        var topLeft = Root.PointToScreen(new Point());
+        var bottomRight = Root.PointToScreen(new Point(Root.ActualWidth, Root.ActualHeight));
+        var dpi = VisualTreeHelper.GetDpi(Root);
+        Shell.Margin = new Thickness(
+            Math.Max(0, work.Left - topLeft.X) / dpi.DpiScaleX,
+            Math.Max(0, work.Top - topLeft.Y) / dpi.DpiScaleY,
+            Math.Max(0, bottomRight.X - work.Right) / dpi.DpiScaleX,
+            Math.Max(0, bottomRight.Y - work.Bottom) / dpi.DpiScaleY);
     }
 
     protected override void OnStateChanged(EventArgs args) { base.OnStateChanged(args); if (Shell is not null) CaptionState(); }

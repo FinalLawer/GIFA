@@ -27,7 +27,7 @@ public sealed class AppSettings
     public bool Pinned { get; set; } = true;
     public bool ClickThrough { get; set; }
     public bool HoverFade { get; set; } = true;
-    public bool LeanPage { get; set; }
+    public bool LeanPage { get; set; } = true;
     public double Volume { get; set; } = .6;
     public bool Muted { get; set; } = true;
     public double Rate { get; set; } = 1;
@@ -37,6 +37,8 @@ public sealed class AppSettings
     public bool EnableSubtitle { get; set; }
     public bool EnableBearing { get; set; }
     public bool EnableViewBearing { get; set; }
+    public bool EnableFutureRoute { get; set; }
+    public string? FutureRouteMapFolder { get; set; }
     public bool ShowBearingLayoutPicker { get; set; } = true;
     public bool EnableGamepad { get; set; }
     public bool EnableAutoStory { get; set; }

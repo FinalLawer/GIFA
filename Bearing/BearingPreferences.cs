@@ -34,6 +34,7 @@ internal static class BearingFrame
     internal const int Edge = 96;
     internal const int Bytes = Edge * Edge * 4;
     private const int Base64Length = Bytes / 3 * 4;
+    internal const int MaxScanLength = 4 * Base64Length * 6 + 512;
     internal static RgbaSquare? Decode(string? result) => DecodePixels(result, 1) is { } pixels ? new(pixels, Edge) : null;
 
     internal static byte[]? DecodePixels(string? result, int crops)
@@ -53,6 +54,11 @@ internal static class BearingFrame
         }
         catch (JsonException) { return null; }
     }
+
+    internal static byte[]? DecodeEncoded(string? encoded, int crops) =>
+        crops is >= 1 and <= 2 && encoded is not null && encoded.Length == Base64Length * crops
+            ? DecodeBase64(encoded, Bytes * crops)
+            : null;
 
     private static byte[]? DecodeBase64(ReadOnlySpan<char> text, int size)
     {

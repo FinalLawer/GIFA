@@ -9,7 +9,7 @@ namespace Gifa;
 
 public partial class Launcher
 {
-    private sealed record KeyEntry(PlayerAction Action, string Title, FrameworkElement Visual);
+    private sealed record KeyEntry(PlayerAction Action, string Title, FrameworkElement Visual, int Index);
 
     private static readonly (PlayerAction Action, string Title)[] KeyLabels =
     [
@@ -38,7 +38,8 @@ public partial class Launcher
     internal void ReloadShortcuts()
     {
         if (KeyList is null) return;
-        KeyList.ItemsSource = KeyLabels.Select(entry => new KeyEntry(entry.Action, entry.Title, KeyCaps(BindingFor(entry.Action)))).ToArray();
+        KeyList.ItemsSource = KeyLabels.Select((entry, index) =>
+            new KeyEntry(entry.Action, entry.Title, KeyCaps(BindingFor(entry.Action)), index)).ToArray();
         var parsed = ShortcutBindingParser.Prepare(host.Settings.Shortcuts);
         RefreshShortcutStatus(parsed.Shortcuts.Any(shortcut => !shortcut.IsRegistered));
         QuickKeys.Inlines.Clear();
@@ -103,6 +104,11 @@ public partial class Launcher
     {
         EndRecording();
         if (host.ConfigureKeys(new Dictionary<string, string>())) ReloadShortcuts();
+    }
+
+    private void KeyboardSettingsCollapsed(object sender, RoutedEventArgs args)
+    {
+        if (ReferenceEquals(sender, args.OriginalSource)) EndRecording();
     }
 
     private void RecordKeyClicked(object sender, RoutedEventArgs args)

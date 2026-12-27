@@ -20,6 +20,7 @@ internal sealed partial class DesktopSession
         if (bearings is null)
         {
             bearings = new BearingLayer(directory, Settings, SaveSoon, Status);
+        bearings.GuidePosition.Metadata = MetadataAsync;
             bearings.LayoutChanged += SyncPlayerLayouts;
         }
         gamepads ??= new GamepadLayer(directory, Settings, SaveSoon, Status, (action, phase) => _ = RunActionAsync(action, phase, gamepad: true))

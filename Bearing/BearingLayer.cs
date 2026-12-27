@@ -1,9 +1,11 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
 using Gifa.Core;
 using Gifa.Playback;
+using Gifa.Routes;
 
 namespace Gifa.Bearing;
 
@@ -22,15 +24,18 @@ internal sealed class BearingLayer : IDisposable
     private readonly ArrowTracker arrowTracker = new();
     private readonly ViewTracker viewTracker = new();
     private readonly BearingPreferences preferences;
+    private readonly BearingTimeline timeline = new();
     private BrowserPlayer? player;
     private VideoSample? sample;
     private BiliVideo? video;
     private BearingMarker? marker;
     private MarkerPlacementEditor? placementEditor;
     internal bool IsPlacingMarker => placementEditor is not null;
+    internal GuidePositionLayer GuidePosition { get; }
     private BearingReading? arrow, view;
     private long nextScan, retryAfter, generation;
     private long arrowMissAt, viewMissAt;
+    private int previewEpoch;
     private bool eligible, scanning, arrowEnabled, viewEnabled, markerFailed, disposed;
     private string? readNotice;
 
@@ -40,6 +45,7 @@ internal sealed class BearingLayer : IDisposable
         this.save = save;
         this.status = status;
         preferences = new BearingPreferences(dataFolder, status);
+        GuidePosition = new GuidePositionLayer(dataFolder, settings);
         scheduler.Tick += (_, _) => { scheduler.Stop(); ConsiderScan(); };
         release.Tick += (_, _) => { release.Stop(); CloseMarker(); };
         expiry.Tick += (_, _) => ExpireMissing();
@@ -58,6 +64,7 @@ internal sealed class BearingLayer : IDisposable
             sample is { Width: > 0, Height: > 0, Ready: >= 2, Seeking: false };
         var changedMedia = !ReferenceEquals(player, this.player) || currentVideo != video || currentEligible != eligible ||
             sample?.Url != this.sample?.Url || sample?.Width != this.sample?.Width || sample?.Height != this.sample?.Height ||
+            sample?.MediaRevision != this.sample?.MediaRevision || sample?.MediaMatchesPart != this.sample?.MediaMatchesPart ||
             sample is not null && !ReferenceEquals(sample, this.sample) &&
             (sample.Kind is "seeked" or "loadeddata" or "media" or "navigation" ||
             this.sample is { } before && (sample.Position < before.Position - .15 || sample.Position > before.Position + 4));
@@ -73,6 +80,7 @@ internal sealed class BearingLayer : IDisposable
             if (changedView || changedMedia) { viewTracker.Reset(); view = null; viewMissAt = 0; }
             if (changedArrow || changedView) markerFailed = false;
         }
+        GuidePosition.Update(player, sample, preferences.Active.Roi, changedMedia);
         if (arrowMissAt == 0 && viewMissAt == 0) expiry.Stop();
         ShowMarker();
         ConsiderScan();
@@ -123,16 +131,18 @@ internal sealed class BearingLayer : IDisposable
     {
         if (disposed || player is not { Visible: true } source || sample is not { Width: > 0, Height: > 0, Seeking: false } current)
             return default;
-        if (!settings.EnableBearing && !settings.EnableViewBearing) return (null, current.Width, current.Height, FrameArea.Entire);
+        if (!AnyMapOverlay) return (null, current.Width, current.Height, FrameArea.Entire);
         var requested = zoom is { } roi ? FrameArea.Around(roi, current.Width, current.Height, view) : FrameArea.Entire;
         if (requested is not { } area) return default;
         var context = source.Video;
         var pixels = await ReadAsync(source, area);
         if (disposed || !ReferenceEquals(source, player) || !source.Visible || source.Video != context ||
             sample is not { Seeking: false } latest || latest.Width != current.Width || latest.Height != current.Height ||
-            !settings.EnableBearing && !settings.EnableViewBearing) return default;
+            !AnyMapOverlay) return default;
         return (pixels, current.Width, current.Height, area);
     }
+
+    private bool AnyMapOverlay => settings.EnableBearing || settings.EnableViewBearing || settings.EnableFutureRoute;
 
     internal void ResizeMarker(int radius, bool persist)
     {
@@ -190,6 +200,8 @@ internal sealed class BearingLayer : IDisposable
     private void InvalidateScan()
     {
         generation++;
+        previewEpoch = 0;
+        timeline.Clear();
         retryAfter = 0;
         readNotice = null;
         scheduler.Stop();
@@ -198,6 +210,7 @@ internal sealed class BearingLayer : IDisposable
     private void ResetLayout()
     {
         InvalidateScan();
+        GuidePosition.Update(player, sample, preferences.Active.Roi, reset: true);
         arrowTracker.Reset();
         viewTracker.Reset();
         (arrow, view, arrowMissAt, viewMissAt) = (null, null, 0, 0);
@@ -240,30 +253,53 @@ internal sealed class BearingLayer : IDisposable
         var roi = preferences.Active.Roi;
         var narrow = arrowEnabled ? FrameArea.Around(roi, media.Width, media.Height, view: false) : null;
         var wide = viewEnabled ? FrameArea.Around(roi, media.Width, media.Height, view: true) : null;
-        if ((narrow ?? wide) is not { } first)
+        if (narrow is null && wide is null)
         {
             ReportReadNotice("小地图圆心太靠近视频边缘，无法取样。");
             return;
         }
         // A new batch is scheduled only after both the bridge and recognition finish. No queued frames.
         (scanning, nextScan) = (true, now + ScanInterval);
-        _ = ScanAsync(source, media, generation, first, narrow, wide);
+        _ = ScanAsync(source, media, generation, narrow, wide);
     }
 
-    private async Task ScanAsync(BrowserPlayer source, VideoSample media, long stamp, FrameArea first, FrameArea? narrow, FrameArea? wide)
+    private async Task ScanAsync(BrowserPlayer source, VideoSample media, long stamp, FrameArea? narrow, FrameArea? wide)
     {
         try
         {
-            var separate = wide is { } coneArea && first != coneArea;
-            var areas = separate ? new[] { first.Request, wide!.Value.Request } : new[] { first.Request };
-            var result = await ReadBridgeAsync(source, "frameBatch", new { generation = stamp, media.Url, media.Width, media.Height, areas });
-            // A repeated/paused/unready frame is not a failed recognition and must not drive either tracker.
+            var separate = narrow is not null && wide is { } coneArea && narrow != coneArea;
+            var areas = (narrow ?? wide) is { } first
+                ? separate ? new[] { first.Request, wide!.Value.Request } : new[] { first.Request }
+                : [];
+            var result = await ReadBridgeAsync(source, "frameBatch", new
+            {
+                generation = stamp, media.Url, media.Width, media.Height, areas,
+                epoch = previewEpoch, coverage = timeline.Coverage(), dense = timeline.Dense
+            });
             if (result == "null" || !Current(source, stamp)) return;
-            var (readable, facing, cone) = await Task.Run(() => AnalyzeBatch(result, separate, narrow, wide));
+            var batch = result.Length < 1024 ? AnalyzeBatch(result, separate, narrow, wide)
+                : await Task.Run(() => AnalyzeBatch(result, separate, narrow, wide));
             if (!Current(source, stamp)) return;
-            retryAfter = readable ? 0 : Environment.TickCount64 + UnreadableRetryInterval;
-            ReportReadNotice(readable ? null : "视频像素暂不可读，方位标记已暂停。");
-            ApplyReadings(facing, cone);
+
+            if (batch.Epoch != previewEpoch)
+            {
+                timeline.Clear();
+                previewEpoch = batch.Epoch;
+            }
+            timeline.Trim(batch.Position);
+            if (previewEpoch != 0 && batch.Ahead is { } ahead) timeline.Add(batch.Position, batch.AheadTime, ahead);
+            if (batch.Unreadable && areas.Length > 0)
+            {
+                retryAfter = Environment.TickCount64 + UnreadableRetryInterval;
+                ReportReadNotice("视频像素暂不可读，方位标记已暂停。");
+                ApplyReadings(null, default);
+            }
+            else if (batch.Live is { } live || (batch.Cached && timeline.TryRead(batch.Position, out live)))
+            {
+                retryAfter = 0;
+                ReportReadNotice(null);
+                ApplyReadings(live.Arrow, live.Cone);
+            }
         }
         finally
         {
@@ -272,14 +308,57 @@ internal sealed class BearingLayer : IDisposable
         }
     }
 
-    private (bool Readable, BearingReading? Arrow, ConeDetection Cone) AnalyzeBatch(string result, bool separate, FrameArea? narrow, FrameArea? wide)
+    private readonly record struct FrameScan(double Position, int Epoch, bool Cached, bool Unreadable,
+        BearingDetection? Live = null, double AheadTime = 0, BearingDetection? Ahead = null);
+
+    private FrameScan AnalyzeBatch(string result, bool separate, FrameArea? narrow, FrameArea? wide)
     {
-        if (BearingFrame.DecodePixels(result, separate ? 2 : 1) is not { } pixels) return default;
+        FrameScan unreadable = new(0, 0, false, true);
+        if (result.Length > BearingFrame.MaxScanLength) return unreadable;
+        if (result.StartsWith('"'))
+            return BearingFrame.DecodePixels(result, separate ? 2 : 1) is { } pixels
+                ? new(0, 0, false, false, RecognizePixels(pixels, separate, narrow, wide))
+                : unreadable;
+        try
+        {
+            using var json = JsonDocument.Parse(result);
+            var root = json.RootElement;
+            if (!TryTime(root, "position", out var position) ||
+                !root.TryGetProperty("epoch", out var identity) ||
+                identity.ValueKind != JsonValueKind.Number || !identity.TryGetInt32(out var epoch) || epoch < 0)
+                return unreadable;
+
+            var cached = root.TryGetProperty("cached", out var hit) && hit.ValueKind == JsonValueKind.True;
+            var live = root.TryGetProperty("live", out var current) && (narrow ?? wide) is not null
+                ? AnalyzePixels(current, separate, narrow, wide) : null;
+            var failedRead = current.ValueKind is JsonValueKind.False || current.ValueKind == JsonValueKind.String && live is null;
+            if (!root.TryGetProperty("ahead", out var ahead) || !TryTime(ahead, "time", out var time) ||
+                time <= position || time > position + 4.1 || !ahead.TryGetProperty("pixels", out var futurePixels))
+                return new(position, epoch, cached, failedRead, live);
+            return new(position, epoch, cached, failedRead, live, time, AnalyzePixels(futurePixels, separate, narrow, wide));
+        }
+        catch (JsonException) { return unreadable; }
+    }
+
+    private static bool TryTime(JsonElement value, string name, out double time)
+    {
+        time = 0;
+        return value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var field) &&
+            field.ValueKind == JsonValueKind.Number && field.TryGetDouble(out time) && double.IsFinite(time) && time >= 0;
+    }
+
+    private BearingDetection? AnalyzePixels(JsonElement value, bool separate, FrameArea? narrow, FrameArea? wide) =>
+        value.ValueKind == JsonValueKind.String &&
+        BearingFrame.DecodeEncoded(value.GetString(), separate ? 2 : 1) is { } pixels
+            ? RecognizePixels(pixels, separate, narrow, wide) : null;
+
+    private BearingDetection RecognizePixels(byte[] pixels, bool separate, FrameArea? narrow, FrameArea? wide)
+    {
         var edge = BearingFrame.Edge;
         var arrowResult = narrow is { } small ? arrowRecognizer.Recognize(new RgbaSquare(pixels, edge), small.SourceEdge) : default;
         var coneResult = wide is { } large ? coneRecognizer.Recognize(
             new RgbaSquare(pixels, edge, edge * 4, separate ? BearingFrame.Bytes : 0), large.SourceEdge) : default;
-        return (true, arrowResult.Reading, coneResult);
+        return new(arrowResult.Reading, coneResult);
     }
 
     private void ReportReadNotice(string? message)
@@ -293,7 +372,8 @@ internal sealed class BearingLayer : IDisposable
         live.Url == media.Url && live.Width == media.Width && live.Height == media.Height;
 
     private bool CanScan(BrowserPlayer source, VideoSample media) => !disposed && eligible && !IsPlacingMarker &&
-        (arrowEnabled || viewEnabled) && arrowEnabled == settings.EnableBearing && viewEnabled == settings.EnableViewBearing &&
+        (arrowEnabled || viewEnabled) &&
+        arrowEnabled == settings.EnableBearing && viewEnabled == settings.EnableViewBearing &&
         source.Visible && source.Video == video && Playing(source, media);
 
     private bool Current(BrowserPlayer source, long stamp) => generation == stamp && ReferenceEquals(source, player) &&
@@ -387,6 +467,7 @@ internal sealed class BearingLayer : IDisposable
         release.Stop();
         expiry.Stop();
         placementEditor?.Close();
+        GuidePosition.Dispose();
         CloseMarker();
         player = null;
         sample = null;

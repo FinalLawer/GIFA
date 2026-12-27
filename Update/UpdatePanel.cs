@@ -88,7 +88,7 @@ internal sealed class UpdatePanel : IDisposable
         var content = new StackPanel();
         content.Children.Add(body);
         content.Children.Add(footer);
-        view = SettingsRows.Details("软件更新", content, SettingsIcon.Update);
+        view = SettingsRows.Section("软件更新", "update", content, expanded: false);
         action.Click += async (_, _) =>
         {
             if (operation is { } pending)
