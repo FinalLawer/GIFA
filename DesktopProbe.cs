@@ -33,6 +33,10 @@ internal static class DesktopProbe
             throw new TimeoutException(error.Message + "；页面状态 " + page, error);
         }
         var first = player.Current!;
+        const double preferredRate = 1.5;
+        session.Settings.Rate = preferredRate;
+        await session.ApplyPlaybackSettingsAsync();
+        await WaitAsync(() => player.Current is { Rate: preferredRate }, () => "常规倍速未生效", 5);
         await session.RunActionAsync(PlayerAction.TogglePlay);
         await WaitAsync(() => player.Current?.Playing == false, () => "暂停未生效", 5);
         await player.CommandAsync("seek", 15);
@@ -56,15 +60,24 @@ internal static class DesktopProbe
         var persisted = new SettingsStore(session.DataDirectory).Load();
         var entry = GuideQueue.Find(persisted, sampleVideo.Id);
         if (entry is not { Position: > 13 }) throw new InvalidOperationException("观看进度未保存");
+        if (persisted.Rate != preferredRate) throw new InvalidOperationException("常规倍速未保存");
         await session.PlayAsync(sampleVideo);
-        await WaitAsync(() => session.Player?.Current is { Playing: true } state && state.Position >= entry.Position - .85,
-            () => $"闭窗后未续播。目标 {entry.Position:0.00}，URL {session.Player?.Url}，最新位置 {session.Player?.Current?.Position:0.00}；{session.StatusText}", 35);
-        var resumed = session.Player!.Current!.Position;
+        var resumedPlayer = session.Player ?? throw new InvalidOperationException("失去续播播放器");
+        await WaitAsync(() => resumedPlayer.Current is { Playing: true } state && state.Position >= entry.Position - .85,
+            () => $"闭窗后未续播。目标 {entry.Position:0.00}，URL {resumedPlayer.Url}，状态 {resumedPlayer.Current}；{session.StatusText}", 35);
+        var resumed = resumedPlayer.Current!.Position;
+        await WaitAsync(() => resumedPlayer.Current is { Playing: true, Seeking: false, Rate: preferredRate } state && state.Position >= resumed + 1,
+            () => $"进度已恢复，但未按保存倍速继续播放：{resumedPlayer.Current}", 8);
+        var continued = resumedPlayer.Current!.Position;
         var second = new BiliVideo(sampleVideo.Id, 2);
         await session.PlayAsync(second);
-        await WaitAsync(() => session.Player?.Video == second && session.Player.Current is { Playing: true, Position: > 0.5, Ready: >= 2, Frames: > 0 },
-            () => "第二分 P 未成功播放：" + session.StatusText, 28);
-        var resumedPlayer = session.Player!;
+        await WaitAsync(() => resumedPlayer.Video == second && resumedPlayer.Current is { Playing: true, Position: > 0.5, Ready: >= 2, Frames: > 0, Rate: preferredRate },
+            () => $"第二分 P 未按常规倍速播放：{resumedPlayer.Current}；{session.StatusText}", 28);
+        await session.RunActionAsync(PlayerAction.HoldRate);
+        await WaitAsync(() => resumedPlayer.Current?.Rate == session.Settings.HoldRate, () => "长按倍速未生效", 5);
+        await session.RunActionAsync(PlayerAction.HoldRate, InputPhase.Released);
+        await WaitAsync(() => resumedPlayer.Current is { Rate: preferredRate } && session.Settings.Rate == preferredRate,
+            () => "松开未恢复保存的常规倍速", 5);
         await CheckJumpAsync(PlayerAction.SeekForward, 5);
         await CheckJumpAsync(PlayerAction.SeekBack, -5);
         var secondPart = resumedPlayer.Current!.Url;
@@ -79,7 +92,7 @@ internal static class DesktopProbe
         await JsonSerializer.SerializeAsync(output, new
         {
             ok = true, video = first.Url, title, dimensions = new[] { first.Width, first.Height }, first.Frames,
-            persisted = entry.Position, resumed, secondPart, launcherReopened = true,
+            persisted = entry.Position, resumed, continued, secondPart, preferredRate, holdRateRestored = true, launcherReopened = true,
             relativeJumpsStayOnPart = true, desktopClickThrough = true, immersion, sharedLoginForm = true, reportType = "public video smoke"
         }, new JsonSerializerOptions { WriteIndented = true });
 

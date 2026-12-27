@@ -10,12 +10,13 @@
     <PlatformTarget>x64</PlatformTarget>
     <RootNamespace>Gifa</RootNamespace>
     <AssemblyName>GIFA</AssemblyName>
+    <StartupObject>Gifa.Program</StartupObject>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
     <ImplicitUsings>disable</ImplicitUsings>
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <Nullable>enable</Nullable>
-    <Version>0.3.0</Version>
+    <VersionPrefix>0.3.1</VersionPrefix>
     <Product>GIFA</Product>
     <Description>GIFA 视频浮窗</Description>
     <DefaultItemExcludes>$(DefaultItemExcludes);Tests\**;Tools\**;output\**</DefaultItemExcludes>
@@ -23,6 +24,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" GeneratePathProperty="true" />
     <EmbeddedResource Include="Playback\VideoBridge.js" LogicalName="Gifa.VideoBridge.js" />
+    <EmbeddedResource Include="Story\Assets\*.png" LogicalName="Gifa.Story.%(Filename)%(Extension)" />
     <Resource Include="Assets\brand-mark.png" />
     <Content Include="Assets\icon.ico;LICENSE;NOTICE" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
@@ -49,7 +51,8 @@
                    AppBinaryName="runtime\$(AssemblyName)$(TargetExt)"
                    IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
                    WindowsGraphicalUserInterface="true"
-                   DotNetSearchLocations="AppLocal" />
+                   DotNetSearchLocations="AppLocal"
+                   DisableCetCompat="$(_DisableCetCompat)" />
     <ItemGroup>
       <ResolvedFileToPublish Remove="$(AppHostIntermediatePath);$(AppHostForPublishIntermediatePath)" />
       <ResolvedFileToPublish Update="@(ResolvedFileToPublish)">

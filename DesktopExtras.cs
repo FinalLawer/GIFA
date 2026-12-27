@@ -38,7 +38,7 @@ internal sealed partial class DesktopSession
 
     private void SyncPlayerLayouts()
     {
-        if (bearings is { } layer) player?.SetLayoutOptions(layer.LayoutOptions, layer.ActiveLayoutId);
+        if (bearings is { } layer) player?.SetLayoutOptions(layer.LayoutOptions, layer.ActiveLayoutId, Settings.ShowBearingLayoutPicker);
     }
 
     partial void PartOpened(BiliVideo video, BiliMetadata? metadata) => projections?.Select(video, metadata);

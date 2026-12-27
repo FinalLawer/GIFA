@@ -11,11 +11,17 @@
     let lastAddress = location.href;
     let fitAttempts = 0;
     let subtitle = '';
+    let normalRate = null;
+    let heldRate = null;
+    let resumePlayback = null;
+    let manualPlaybackPart = null;
     const reading = ['play', 'pause', 'playing', 'waiting', 'timeupdate', 'seeking', 'seeked', 'ended', 'ratechange', 'volumechange', 'loadstart', 'emptied', 'loadedmetadata', 'loadeddata', 'error', 'resize'];
     const playerShell = '.bpx-player-container,#bilibili-player';
+    const rateOption = '.bpx-player-ctrl-playbackrate-menu-item[data-value]';
     const captionWrap = '.bpx-player-subtitle-wrap,.bilibili-player-video-subtitle';
     const captionLine = '[role="caption"],.bili-subtitle-x-subtitle-panel-text,.bpx-player-subtitle-panel-text,.bilibili-player-video-subtitle-item-text';
-    let captionRoot = null, compactCaption = null;
+    const captionTrack = '.bpx-player-ctrl-subtitle-language-item[data-lan]:not([data-lan=""])';
+    let captionRoot = null, compactCaption = null, captionActivation = null;
     const captionObserver = new MutationObserver(() => report('subtitle', true));
     const protectedUi = `${playerShell},.bpx-player-control-wrap,.bpx-player-control-bottom,.bili-mini-login,video`;
     const extraPanels = '.recommend-list-v1,.video-toolbar-container,.comment-container,.video-sections-container,.bili-video-card,.pop-live-small-mode,.fixed-sidenav-storage-component,.ad-report';
@@ -66,7 +72,7 @@
 
     function domLineText(row) {
         if (!row.querySelector('br')) return row.textContent.slice(0, 500).trim();
-        // Modern Bilibili cues use <br>; innerText cannot preserve those breaks while hidden.
+        // The modern Bilibili renderer uses <br>; innerText depends on the source being visible.
         const walker = document.createTreeWalker(row, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
         let text = '';
         for (let node; text.length < 500 && (node = walker.nextNode());) {
@@ -80,7 +86,7 @@
         if (!captionRoot?.isConnected) return '';
         const lines = [];
         for (const row of captionRoot.querySelectorAll(captionLine)) {
-            // Compact mode hides the cue with visibility, not display, so it still has layout.
+            // Compact mode intentionally hides the source with visibility, not display.
             if (!row.getClientRects().length) continue;
             const line = domLineText(row);
             if (line && line !== '字幕样式测试') lines.push(line);
@@ -113,22 +119,46 @@
         if (compactCaption.hidden !== !text) compactCaption.hidden = !text;
     }
 
+    function partKey(address = location) {
+        const query = new URLSearchParams(address.search);
+        const raw = query.get('p') ?? query.get('page');
+        const part = /^\d+$/.test(raw) ? Number(raw) : 0;
+        return `${address.pathname.replace(/\/$/, '')}?p=${Number.isSafeInteger(part) && part > 0 ? part : 1}`;
+    }
+
+    function enableWebCaptions() {
+        if (!subtitles || !current?.isConnected || current.readyState < 2) return;
+        const control = current.closest(playerShell)?.querySelector('.bpx-player-ctrl-subtitle');
+        if (!control) return;
+        const part = partKey();
+        const src = current.currentSrc;
+        if (captionActivation?.control === control && captionActivation.video === current &&
+            captionActivation.part === part && captionActivation.src === src) return;
+        const languages = control.querySelector('.bpx-player-ctrl-subtitle-language');
+        const loginNotice = control.querySelector('.bpx-player-ctrl-subtitle-language-unlogin');
+        // Bilibili builds hidden language buttons even for tracks that require login.
+        if (!languages || getComputedStyle(languages).display === 'none' ||
+            (loginNotice && getComputedStyle(loginNotice).display !== 'none')) return;
+        const tracks = languages.querySelector('.bpx-player-ctrl-subtitle-major-inner');
+        if (!tracks) return;
+        const active = tracks.querySelector(`${captionTrack}.bpx-state-active`);
+        const closed = control.querySelector('.bpx-player-ctrl-subtitle-close-switch[data-action="close"].bpx-state-active');
+        const option = closed && !active && tracks.querySelector(`${captionTrack}:not(.bpx-state-disabled):not([aria-disabled="true"])`);
+        if (!active && !option) return;
+        // Keep the selected language, and don't fight a manual CC-off click during this part.
+        captionActivation = { control, video: current, part, src };
+        if (option) option.click();
+    }
+
     function syncCaptions() {
         const ready = (compact || subtitles) && current?.isConnected && current.readyState >= 2 && !current.seeking && !current.ended;
         const dom = ready ? domCaptions() : '';
-        // Chromium still paints native cues on the video; only mirror the hidden DOM cues.
+        // Chromium still draws native text tracks on the video; only copy the hidden DOM captions.
         if (compact) drawCompactCaption(dom);
         const next = subtitles && ready ? (dom || nativeCaptions()) : '';
         const changed = subtitle !== next;
         subtitle = next;
         return changed;
-    }
-
-    function partKey(address) {
-        const query = new URLSearchParams(address.search);
-        const raw = query.get('p') ?? query.get('page');
-        const part = /^\d+$/.test(raw) ? Number(raw) : 0;
-        return `${address.pathname.replace(/\/$/, '')}?p=${Number.isSafeInteger(part) && part > 0 ? part : 1}`;
     }
 
     function report(kind, captionsOnly = false) {
@@ -147,7 +177,92 @@
             frames: quality?.totalVideoFrames ?? 0, dropped: quality?.droppedVideoFrames ?? 0, subtitle });
     }
 
-    const onMedia = event => report(event.type);
+    const validRate = rate => Number.isFinite(rate) && rate >= 0.25 && rate <= 3;
+    function restoreRate() {
+        if (!current || normalRate === null) return;
+        if (current.defaultPlaybackRate !== normalRate) current.defaultPlaybackRate = normalRate;
+        const effective = heldRate ?? normalRate;
+        if (current.playbackRate !== effective) current.playbackRate = effective;
+    }
+
+    // Media ratechange events are also fired for script/decoder resets. Only a click on an
+    // actual speed menu option is a new preference; ordinary events use the saved rate.
+    document.addEventListener('click', event => {
+        if (!event.isTrusted || !configured || !current?.isConnected || heldRate !== null) return;
+        const option = event.target?.closest?.(rateOption);
+        if (!option || !current.closest(playerShell)?.contains(option)) return;
+        const rate = Number(option.getAttribute('data-value'));
+        if (!validRate(rate) || rate === normalRate) return;
+        normalRate = rate;
+        restoreRate();
+        report('rate-selected');
+    }, true);
+
+    function cancelResumePlayback() {
+        manualPlaybackPart = partKey();
+        resumePlayback = null;
+    }
+
+    const playbackControl = 'video,.bpx-player-video-wrap,.bpx-player-video-perch,.bpx-player-ctrl-play,.bpx-player-progress,.bilibili-player-video-btn-start';
+    function notePlaybackClick(event) {
+        if (!event.isTrusted || !current?.isConnected) return;
+        const control = event.target?.closest?.(playbackControl);
+        if (control && current.closest(playerShell)?.contains(control)) cancelResumePlayback();
+    }
+    document.addEventListener('pointerdown', notePlaybackClick, true);
+    document.addEventListener('click', notePlaybackClick, true);
+    document.addEventListener('keydown', event => {
+        if (event.isTrusted && current?.isConnected && ['Space', 'KeyK', 'MediaPlayPause', 'MediaPause'].includes(event.code) &&
+            !event.target?.closest?.('input,textarea,select,button,[contenteditable="true"]')) cancelResumePlayback();
+    }, true);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) resumePlayback = null; });
+
+    function hasLoginPrompt() {
+        // In compact mode the page's dialog can have layout without being visible.
+        return !!first('.bili-mini-mask:not(.fade-leave-active)')?.getClientRects().length;
+    }
+
+    function checkResumePlayback(retry = false) {
+        const pending = resumePlayback;
+        if (!pending) return;
+        const { video } = pending;
+        if (video !== current || !video.isConnected || video.currentSrc !== pending.source || pending.part !== partKey() ||
+            video.ended || video.error || document.hidden || performance.now() >= pending.expires) {
+            resumePlayback = null;
+            return;
+        }
+        if (video.seeking || video.readyState < 2) return;
+        if (retry && video.paused && hasLoginPrompt()) {
+            resumePlayback = null;
+            report('resume-login');
+            return;
+        }
+        const target = Number.isFinite(video.duration) && video.duration > 0
+            ? Math.min(pending.position, Math.max(0, video.duration - 1)) : pending.position;
+        const offset = video.currentTime - target;
+        if (pending.landed === null && Math.abs(offset) <= .8) pending.landed = video.currentTime;
+        if (pending.landed === null) return;
+        if (!video.paused && video.currentTime - pending.landed >= .8) {
+            resumePlayback = null;
+            return;
+        }
+        // The page can pause during or just after the seek. Retry only near the saved point,
+        // at most twice on the existing discovery tick; never try again during normal playback.
+        if (retry && video.paused && offset >= -.8 && offset <= 1.5 && pending.retries < 2) {
+            pending.retries++;
+            video.play().catch(() => {});
+        }
+    }
+
+    const onMedia = event => {
+        restoreRate();
+        if (resumePlayback) {
+            if (event.type === 'seeking') resumePlayback.landed = null;
+            checkResumePlayback();
+        }
+        report(event.type);
+    };
+
     function discover() {
         const found = find();
         const videoChanged = found !== current;
@@ -158,11 +273,13 @@
             for (const name of reading) current?.addEventListener(name, onMedia);
             if (compact) markCompactVideo();
         }
+        restoreRate();
         watchCaptionRoot();
+        enableWebCaptions();
         if (videoChanged) report('media');
         if (addressChanged) {
             lastAddress = location.href;
-            configured = false;
+            if (manualPlaybackPart !== partKey()) manualPlaybackPart = null;
             report('navigation');
         }
         if (videoChanged || addressChanged) {
@@ -267,28 +384,46 @@
             operations.preferences(value);
             operations.leanPage(value.leanPage);
             configured = true;
-            if (value.autoplay && current.paused) current.play().catch(() => {});
+            resumePlayback = null;
+            const part = partKey();
+            if (!current?.isConnected || manualPlaybackPart === part) return;
+            if (value.autoplay === false && !current.paused) current.pause();
+            if (value.autoplay !== true) return;
+            if (Number.isFinite(value.resumePosition) && value.resumePosition > .5) {
+                resumePlayback = { video: current, part, source: current.currentSrc, position: value.resumePosition,
+                    expires: performance.now() + 7000, landed: null, retries: 0 };
+                checkResumePlayback();
+            }
+            if (current.paused && !hasLoginPrompt()) current.play().catch(() => {});
         },
-        preferences(value) { if (!current) return; current.volume = value.volume; current.muted = value.muted; current.playbackRate = value.rate; },
+        preferences(value) {
+            if (validRate(value.rate)) normalRate = value.rate;
+            heldRate = validRate(value.heldRate) ? value.heldRate : null;
+            if (!current) return;
+            current.volume = value.volume;
+            current.muted = value.muted;
+            restoreRate();
+        },
         leanPage(value) { setLeanPage(value === true); },
         restorePosition: seekTo,
-        seek: seekTo,
+        seek(value) { cancelResumePlayback(); seekTo(value); },
         jump(value) {
             const video = current;
             if (!video?.isConnected || video.readyState < 2 || !Number.isFinite(value) || value === 0 ||
                 !Number.isFinite(video.duration) || video.duration <= 0 || !Number.isFinite(video.currentTime) ||
-                video !== find() || (lastAddress !== location.href && partKey(new URL(lastAddress)) !== partKey(location))) return;
-            // Do not seek to the exact duration; Bilibili could treat that as a finished part.
+                video !== find() || (lastAddress !== location.href && partKey(new URL(lastAddress)) !== partKey())) return;
+            // Seeking to the exact duration can trigger Bilibili's autoplay for the next part.
+            // Leave room before the end for a forward jump; normal playback can still finish.
             const limit = value > 0 ? video.duration - Math.min(1, video.duration / 2) : video.duration;
             const target = Math.max(0, Math.min(limit, video.currentTime + value));
             if (target === video.currentTime || (value > 0 && target < video.currentTime)) return;
             operations.seek(target);
         },
-        toggle() { if (current) { if (current.paused) current.play().catch(() => {}); else current.pause(); } },
-        pause() { current?.pause(); },
-        play() { current?.play().catch(() => {}); },
+        toggle() { if (!current?.isConnected) return; if (current.paused) operations.play(); else operations.pause(); },
+        pause() { cancelResumePlayback(); current?.pause(); },
+        play() { cancelResumePlayback(); current?.play().catch(() => {}); },
         prepare() {
-            if (!current?.paused) return;
+            if (!current?.paused || manualPlaybackPart === partKey() || hasLoginPrompt()) return;
             current.preload = 'auto';
             current.muted = true;
             current.play().catch(() => {});
@@ -308,7 +443,9 @@
         subtitles(value) {
             if (subtitles === (value === true)) return;
             subtitles = value === true;
+            if (!subtitles) captionActivation = null;
             watchCaptionRoot();
+            enableWebCaptions();
             report('subtitle');
         },
         sample() { report('sample'); },
@@ -334,6 +471,7 @@
         discover(); style();
         setInterval(() => {
             discover();
+            checkResumePlayback(true);
             if (!configured && current?.readyState >= 2) report('heartbeat');
             else if (compact || subtitles) report('subtitle', true);
         }, 700);

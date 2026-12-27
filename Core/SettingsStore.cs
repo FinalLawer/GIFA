@@ -82,6 +82,7 @@ public sealed class SettingsStore
     private static AppSettings ReadSettings(JsonElement root) => new()
     {
         Guides = ReadGuides(Property(root, nameof(AppSettings.Guides))),
+        GuideFolders = ReadGuideFolders(Property(root, nameof(AppSettings.GuideFolders))),
         LastVideoId = Text(root, nameof(AppSettings.LastVideoId)),
         LastPart = Integer(root, nameof(AppSettings.LastPart), 1),
         LastTitle = Text(root, nameof(AppSettings.LastTitle)) ?? string.Empty,
@@ -90,6 +91,7 @@ public sealed class SettingsStore
         LastWatchedAt = Date(root, nameof(AppSettings.LastWatchedAt)),
         LightTheme = Boolean(root, nameof(AppSettings.LightTheme)),
         SidebarExpanded = Boolean(root, nameof(AppSettings.SidebarExpanded)),
+        ElevationHintSeen = Boolean(root, nameof(AppSettings.ElevationHintSeen)),
         CloseAction = Text(root, nameof(AppSettings.CloseAction)) switch
         {
             nameof(LauncherCloseAction.HideToTray) => LauncherCloseAction.HideToTray,
@@ -109,7 +111,9 @@ public sealed class SettingsStore
         EnableSubtitle = Boolean(root, nameof(AppSettings.EnableSubtitle)),
         EnableBearing = Boolean(root, nameof(AppSettings.EnableBearing)),
         EnableViewBearing = Boolean(root, nameof(AppSettings.EnableViewBearing)),
+        ShowBearingLayoutPicker = Boolean(root, nameof(AppSettings.ShowBearingLayoutPicker), true),
         EnableGamepad = Boolean(root, nameof(AppSettings.EnableGamepad)),
+        EnableAutoStory = Boolean(root, nameof(AppSettings.EnableAutoStory)),
         DanmakuOpacity = Number(root, nameof(AppSettings.DanmakuOpacity), .8),
         DanmakuScale = Number(root, nameof(AppSettings.DanmakuScale), 1),
         DanmakuSpeed = Number(root, nameof(AppSettings.DanmakuSpeed), 1),
@@ -130,6 +134,7 @@ public sealed class SettingsStore
             guides.Add(new()
             {
                 Id = id, AvAlias = Text(source, nameof(GuideEntry.AvAlias)),
+                FolderId = Text(source, nameof(GuideEntry.FolderId)),
                 Title = Text(source, nameof(GuideEntry.Title)) ?? string.Empty,
                 Owner = Text(source, nameof(GuideEntry.Owner)) ?? string.Empty,
                 Cover = Text(source, nameof(GuideEntry.Cover)) ?? string.Empty,
@@ -143,6 +148,19 @@ public sealed class SettingsStore
             });
         }
         return guides;
+    }
+
+    private static List<GuideFolder> ReadGuideFolders(JsonElement raw)
+    {
+        var folders = new List<GuideFolder>();
+        if (raw.ValueKind != JsonValueKind.Array)
+            return folders;
+        foreach (var source in raw.EnumerateArray())
+        {
+            if (Text(source, nameof(GuideFolder.Id)) is { } id && Text(source, nameof(GuideFolder.Name)) is { } name)
+                folders.Add(new(id, name));
+        }
+        return folders;
     }
 
     private static Dictionary<string, string> ReadShortcuts(JsonElement raw)
@@ -166,7 +184,8 @@ public sealed class SettingsStore
 
     private static void Sanitize(AppSettings settings)
     {
-        settings.Guides = GuideQueue.Sanitize(settings.Guides);
+        settings.GuideFolders = GuideQueue.SanitizeFolders(settings.GuideFolders);
+        settings.Guides = GuideQueue.Sanitize(settings.Guides, settings.GuideFolders.Select(folder => folder.Id).ToHashSet(StringComparer.Ordinal));
         settings.LastVideoId = BiliAddress.NormalizeId(settings.LastVideoId);
         if (settings.LastVideoId is null)
         {

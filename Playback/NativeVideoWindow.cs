@@ -17,6 +17,8 @@ internal sealed class NativeVideoWindow : IDisposable
     private const long ResizeFrame = 0x00040000L;
     private const long SystemMenu = 0x00080000L;
     private const long MinimizeBox = 0x00020000L;
+    private const long MaximizeBox = 0x00010000L;
+    private const long MaximizedStyle = 0x01000000L;
     private const long ClipChildren = 0x02000000L;
     private const long VisibleStyle = 0x10000000L;
     private const long Layered = 0x80000;
@@ -42,6 +44,7 @@ internal sealed class NativeVideoWindow : IDisposable
     internal event Action? Closed;
     public IntPtr Handle { get; private set; }
     public bool Immersive => beforeImmersion is not null;
+    internal bool Maximized => !closed && IsZoomed(Handle);
     public bool Visible => !closed && Handle != IntPtr.Zero && IsWindowVisible(Handle) && !IsIconic(Handle);
     public bool PassThrough => !closed && (GetWindowLongPtr(Handle, -20).ToInt64() & (Layered | Transparent)) == (Layered | Transparent);
     internal bool IsForeground => !closed && GetForegroundWindow() == Handle;
@@ -56,7 +59,7 @@ internal sealed class NativeVideoWindow : IDisposable
             if (Handle == IntPtr.Zero || !GetClientRect(Handle, out var rect) || rect.Width <= 0 || rect.Height <= 0)
                 return new(Rectangle.Empty, Rectangle.Empty, Rectangle.Empty, scale);
             if (Immersive) return new(Rectangle.Empty, new(0, 0, rect.Width, rect.Height), Rectangle.Empty, scale);
-            var edge = Pixels(1, scale);
+            var edge = Maximized ? 0 : Pixels(1, scale);
             var width = Math.Max(0, rect.Width - 2 * edge);
             var height = Math.Max(0, rect.Height - 2 * edge);
             var topHeight = Math.Min(height, Pixels(TitleHeight + (addressOpen ? AddressHeight : 0), scale));
@@ -75,6 +78,7 @@ internal sealed class NativeVideoWindow : IDisposable
             var background = CreateSolidBrush(0x002B2423);
             var registration = new WindowClass
             {
+                Style = 0x0008, // CS_DBLCLKS
                 Procedure = MessageCallback, Instance = module, Cursor = LoadCursor(IntPtr.Zero, (IntPtr)32512),
                 Background = background != IntPtr.Zero ? background : GetStockObject(4), Name = ClassName
             };
@@ -105,7 +109,7 @@ internal sealed class NativeVideoWindow : IDisposable
                 top = (int)saved.Y;
             }
         }
-        var style = unchecked((uint)(Popup | ResizeFrame | SystemMenu | MinimizeBox | ClipChildren));
+        var style = unchecked((uint)(Popup | ResizeFrame | SystemMenu | MinimizeBox | MaximizeBox | ClipChildren));
         Handle = CreateWindowEx(0, ClassName, "GIFA · 视频浮窗", style, left, top,
             width, height, IntPtr.Zero, IntPtr.Zero, module, IntPtr.Zero);
         if (Handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastPInvokeError());
@@ -120,7 +124,8 @@ internal sealed class NativeVideoWindow : IDisposable
     public void Show()
     {
         if (closed) return;
-        ShowWindow(Handle, 4);
+        // SW_SHOWNA preserves maximization when reopening a hidden window or changing parts.
+        if (!Visible) ShowWindow(Handle, IsIconic(Handle) ? 9 : 8);
         SetPinned(pinned);
         VisibilityChanged?.Invoke();
     }
@@ -135,6 +140,12 @@ internal sealed class NativeVideoWindow : IDisposable
     internal void Minimize()
     {
         if (!closed) ShowWindow(Handle, 7);
+    }
+
+    internal void ToggleMaximize()
+    {
+        if (closed || Immersive || PassThrough) return;
+        ShowWindow(Handle, Maximized ? 9 : 3); // SW_RESTORE / SW_MAXIMIZE
     }
 
     internal void ActivateForInput()
@@ -179,7 +190,8 @@ internal sealed class NativeVideoWindow : IDisposable
         return PassThrough == pass && IsWindowEnabled(Handle) != pass;
     }
 
-    public WindowBounds? SaveBounds() => beforeImmersion ?? (IsIconic(Handle) ? lastNormalBounds : CurrentBounds());
+    // Only normal WM_MOVE/WM_SIZE events update the bounds persisted for the next launch.
+    public WindowBounds? SaveBounds() => lastNormalBounds;
 
     private WindowBounds? CurrentBounds() => !closed && GetWindowRect(Handle, out var rect)
         ? new(rect.Left, rect.Top, rect.Width, rect.Height) : null;
@@ -191,10 +203,11 @@ internal sealed class NativeVideoWindow : IDisposable
         {
             if (beforeImmersion is null)
             {
-                beforeImmersion = SaveBounds();
+                beforeImmersion = IsIconic(Handle) ? lastNormalBounds : CurrentBounds();
                 if (beforeImmersion is null) return;
                 beforeStyle = GetWindowLongPtr(Handle, -16).ToInt64();
-                SetWindowLongPtr(Handle, -16, (IntPtr)(Popup | ClipChildren | (beforeStyle & VisibleStyle)));
+                // Keep WS_MAXIMIZE so the fitted video never becomes the OS restore rectangle.
+                SetWindowLongPtr(Handle, -16, (IntPtr)(Popup | ClipChildren | (beforeStyle & (VisibleStyle | MaximizedStyle))));
             }
             FitImmersion(aspect);
         }
@@ -217,10 +230,13 @@ internal sealed class NativeVideoWindow : IDisposable
         var height = Math.Min(original.Height, original.Width / aspect);
         var left = original.X + (original.Width - width) / 2;
         var top = original.Y + (original.Height - height) / 2;
-        if (Near(original.X, screen.Work.Left) || Near(original.X, screen.Monitor.Left)) left = original.X;
-        if (Near(original.X + original.Width, screen.Work.Right) || Near(original.X + original.Width, screen.Monitor.Right)) left = original.X + original.Width - width;
-        if (Near(original.Y, screen.Work.Top) || Near(original.Y, screen.Monitor.Top)) top = original.Y;
-        if (Near(original.Y + original.Height, screen.Work.Bottom) || Near(original.Y + original.Height, screen.Monitor.Bottom)) top = original.Y + original.Height - height;
+        if (!Maximized)
+        {
+            if (Near(original.X, screen.Work.Left) || Near(original.X, screen.Monitor.Left)) left = original.X;
+            if (Near(original.X + original.Width, screen.Work.Right) || Near(original.X + original.Width, screen.Monitor.Right)) left = original.X + original.Width - width;
+            if (Near(original.Y, screen.Work.Top) || Near(original.Y, screen.Monitor.Top)) top = original.Y;
+            if (Near(original.Y + original.Height, screen.Work.Bottom) || Near(original.Y + original.Height, screen.Monitor.Bottom)) top = original.Y + original.Height - height;
+        }
         SetBounds(new WindowBounds(left, top, width, height));
     }
 
@@ -242,7 +258,7 @@ internal sealed class NativeVideoWindow : IDisposable
 
     internal int ResizeHit(Point point)
     {
-        if (Immersive || !GetWindowRect(Handle, out var rect)) return 1;
+        if (Immersive || Maximized || !GetWindowRect(Handle, out var rect)) return 1;
         var edge = Math.Max(2, Pixels(4, Scale));
         var x = point.X - rect.Left;
         var y = point.Y - rect.Top;
@@ -260,6 +276,11 @@ internal sealed class NativeVideoWindow : IDisposable
     private void UpdateRegion()
     {
         if (IsIconic(Handle) || !GetWindowRect(Handle, out var rect)) return;
+        if (Maximized && !Immersive)
+        {
+            if (lastRegion != default && SetWindowRgn(Handle, IntPtr.Zero, true) != 0) lastRegion = default;
+            return;
+        }
         var radius = Pixels(8, Scale);
         var next = (rect.Width, rect.Height, radius);
         if (lastRegion == next) return;
@@ -286,15 +307,22 @@ internal sealed class NativeVideoWindow : IDisposable
                 return !Immersive && GetWindowRect(Handle, out var rect) && point.Y - rect.Top < Pixels(TitleHeight + 1, Scale)
                     ? new(2) : new(1);
             case 0x0021: return new(3);
+            case 0x00A3 when wParam == (IntPtr)2: // WM_NCLBUTTONDBLCLK on HTCAPTION
+                ToggleMaximize();
+                return IntPtr.Zero;
             case 0x0024:
                 if (Immersive) break;
                 var minmax = Marshal.PtrToStructure<MinMaxInfo>(lParam);
+                // Our non-client area is removed; the default thick frame would cut off the toolbar.
+                var screen = GetScreen(Handle);
+                minmax.MaxPosition = new(screen.Work.Left - screen.Monitor.Left, screen.Work.Top - screen.Monitor.Top);
+                minmax.MaxSize = new(screen.Work.Width, screen.Work.Height);
                 minmax.MinTrack = new(Pixels(240, Scale), Pixels(150, Scale));
                 Marshal.StructureToPtr(minmax, lParam, false);
                 return IntPtr.Zero;
             case 0x0003:
             case 0x0005:
-                if (!Immersive && !IsIconic(Handle)) lastNormalBounds = CurrentBounds();
+                if (!Immersive && !Maximized && !IsIconic(Handle)) lastNormalBounds = CurrentBounds();
                 if (message == 0x0005) UpdateRegion();
                 GeometryChanged?.Invoke();
                 if (message == 0x0005) VisibilityChanged?.Invoke();
@@ -378,6 +406,7 @@ internal sealed class NativeVideoWindow : IDisposable
     [DllImport("user32")] private static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32")] private static extern bool EnableWindow(IntPtr window, bool enabled);
     [DllImport("user32")] private static extern bool IsIconic(IntPtr window);
+    [DllImport("user32")] private static extern bool IsZoomed(IntPtr window);
     [DllImport("user32", EntryPoint = "SetWindowTextW", CharSet = CharSet.Unicode)] private static extern bool SetWindowText(IntPtr window, string title);
     [DllImport("user32")] private static extern bool GetClientRect(IntPtr window, out NativeRect rect);
     [DllImport("user32")] private static extern bool GetWindowRect(IntPtr window, out NativeRect rect);

@@ -41,12 +41,14 @@ public partial class Launcher
     private GuideEntry? SelectedGuide => (GuideList.SelectedItem as GuideRow)?.Entry;
     internal string? SelectionId => SelectedGuide?.Id;
     private bool IsAddingGuide => GuideScrim?.Visibility == Visibility.Visible;
+    private bool IsFirstGuide => FirstGuide.Content == GuideDialog;
 
     private void SetupGuideList()
     {
         var view = CollectionViewSource.GetDefaultView(guideRows);
         view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(GuideRow.Group)));
         GuideList.ItemsSource = view;
+        ReloadGuideFolders(AllFolders);
     }
 
     internal void RefreshQueue(string? select = null)
@@ -54,12 +56,17 @@ public partial class Launcher
         if (GuideList is null || SearchGuide is null || rebuildingGuides) return;
         var previousId = select ?? SelectionId ?? host.Settings.LastVideoId;
         var visible = GuideQueue.Search(host.Settings, SearchGuide.Text, guideFilter);
+        var folder = GuideFolderScope;
+        if (folder != AllFolders) visible = visible.Where(entry => (entry.FolderId ?? Unfiled) == folder).ToArray();
         var layoutChanged = visible.Count != guideRows.Count || visible.Where((entry, index) =>
             guideRows[index].Entry != entry || guideRows[index].Status != entry.Status).Any();
         var restoreFocus = GuideList.IsKeyboardFocusWithin;
         rebuildingGuides = true;
         try
         {
+            // A filtered or searched queue is not a new library. Keep the legacy resume shortcut available.
+            SetFirstGuide(host.Settings.Guides.Count == 0 && host.Settings.GuideFolders.Count == 0 &&
+                BiliAddress.NormalizeId(host.Settings.LastVideoId) is null);
             if (layoutChanged)
             {
                 guideRows.Clear();
@@ -76,13 +83,16 @@ public partial class Launcher
                         GuideList.ScrollIntoView(row);
                         if (GuideList.ItemContainerGenerator.ContainerFromItem(row) is ListBoxItem container) container.Focus();
                     }));
+                else if (IsFirstGuide) NewGuide.Focus();
                 else AddGuideButton.Focus();
             }
         }
         finally { rebuildingGuides = false; }
         EmptyQueueTitle.Visibility = visible.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyQueueTitle.Text = host.Settings.Guides.Count == 0 ? "队列为空。添加 B 站视频开始观看。"
-            : !string.IsNullOrWhiteSpace(SearchGuide.Text) ? "没有找到匹配的视频。" : "这个分组还没有视频。";
+        EmptyQueueTitle.Text = !string.IsNullOrWhiteSpace(SearchGuide.Text) ? "没有找到匹配的视频。"
+            : folder == Unfiled ? "没有未归类的视频。"
+            : folder != AllFolders ? "这个分类中没有符合筛选条件的视频。"
+            : host.Settings.Guides.Count == 0 ? "队列为空。添加 B 站视频开始观看。" : "这个分组还没有视频。";
         ResumeLast.Visibility = BiliAddress.NormalizeId(host.Settings.LastVideoId) is { } last && GuideQueue.Find(host.Settings, last) is null
             ? Visibility.Visible : Visibility.Collapsed;
         RefreshSelectedDetail();
@@ -111,6 +121,7 @@ public partial class Launcher
         var selection = detailId == guide.Id && detailPart == guide.Part ? (Parts.SelectedItem as PartChoice)?.Number : guide.Part;
         detailId = guide.Id;
         detailPart = guide.Part;
+        RefreshGuideFolder(guide);
         GuideTitle.Text = string.IsNullOrWhiteSpace(guide.Title) ? guide.Id : guide.Title;
         GuideDetail.Text = string.IsNullOrWhiteSpace(guide.Owner) ? guide.Id : $"{guide.Owner} · {guide.Id}";
         GuideProgress.Value = guide.ProgressPercent;
@@ -217,6 +228,33 @@ public partial class Launcher
         if (!updating) RefreshQueue();
     }
 
+    private void SetFirstGuide(bool first)
+    {
+        if (first == IsFirstGuide) return;
+        // Reuse the add dialog without a scrim or a focus trap on first launch.
+        if (first)
+        {
+            SearchGuide.Clear();
+            AllFilter.IsChecked = true;
+            NewGuide.Clear();
+            SetGuideError(null);
+            GuideScrim.Children.Remove(GuideDialog);
+            FirstGuide.Content = GuideDialog;
+        }
+        else
+        {
+            FirstGuide.Content = null;
+            GuideScrim.Children.Add(GuideDialog);
+        }
+        GuideLayout.Visibility = CancelGuideButton.Visibility = first ? Visibility.Collapsed : Visibility.Visible;
+        GuideDialog.SetResourceReference(Border.BackgroundProperty, first ? "BackgroundBrush" : "DialogBrush");
+        GuideDialog.BorderThickness = new Thickness(first ? 0 : 1);
+        GuideDialog.Width = first ? 482 : 450;
+        KeyboardNavigation.SetTabNavigation(GuideDialog, first ? KeyboardNavigationMode.Continue : KeyboardNavigationMode.Cycle);
+        AddHeading.Text = first ? "添加第一个视频" : "添加视频";
+        AddHeading.FontSize = first ? 20 : 16;
+    }
+
     private void AddClicked(object sender, RoutedEventArgs args)
     {
         EndRecording();
@@ -247,22 +285,36 @@ public partial class Launcher
 
     private async Task AddAsync(bool play)
     {
-        if (adding || !IsAddingGuide) return;
+        var first = IsFirstGuide;
+        if (adding || (!first && !IsAddingGuide)) return;
         if (string.IsNullOrWhiteSpace(NewGuide.Text)) { SetGuideError("请输入 B 站链接或 BV 号。"); NewGuide.Focus(); return; }
         SetGuideError(null);
         adding = true;
         CancelGuideButton.IsEnabled = SubmitGuideButton.IsEnabled = AddPlayButton.IsEnabled = false;
         NewGuide.IsReadOnly = true;
         var added = false;
-        try { added = await host.AddAsync(NewGuide.Text, play); if (!added) SetGuideError(host.StatusText); }
-        catch (Exception error) { SetGuideError(error.Message); }
+        try
+        {
+            added = await host.AddAsync(NewGuide.Text, play, CurrentGuideFolder?.Id);
+            if (!added) SetGuideError(host.StatusText);
+        }
+        catch (Exception error)
+        {
+            // Playback can fail after the guide has already been saved and the form has disappeared.
+            if (first && !IsFirstGuide) Status(error.Message);
+            else SetGuideError(error.Message);
+        }
         finally
         {
             adding = false;
             CancelGuideButton.IsEnabled = SubmitGuideButton.IsEnabled = AddPlayButton.IsEnabled = true;
             NewGuide.IsReadOnly = false;
         }
-        if (added) { CloseAdd(); if (!play) Status(host.StatusText); }
+        if (added)
+        {
+            if (first) GuideList.Focus(); else CloseAdd();
+            if (!play) Status(host.StatusText);
+        }
         else NewGuide.Focus();
     }
 

@@ -175,6 +175,7 @@
                         <RadioButton x:Name="BearingNavigation" Tag="bearing" Content="方位标定" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="方位标定" Checked="PageSelected" />
                         <RadioButton Tag="player" Content="浮窗设置" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="浮窗设置" Checked="PageSelected" />
                         <RadioButton x:Name="ShortcutsNavigation" Tag="shortcuts" Content="快捷键" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="快捷键" Checked="PageSelected" />
+                        <RadioButton x:Name="AssistanceNavigation" Tag="assistance" Content="辅助操作" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" Margin="0,6,0,2" ToolTip="辅助操作" Checked="PageSelected" />
                     </StackPanel>
                     <Grid DockPanel.Dock="Bottom">
                         <RadioButton Tag="settings" Content="设置" GroupName="LauncherNavigation" Style="{StaticResource NavigationItem}" ToolTip="设置" Checked="PageSelected" />
@@ -213,14 +214,41 @@
                     <Border x:Name="ElevationBanner" Grid.Row="1" MaxWidth="940" Margin="18,8" Padding="10,5,7,5" Background="{DynamicResource WarningSurfaceBrush}"
                             BorderBrush="{DynamicResource WarningBorderBrush}" BorderThickness="1" CornerRadius="6">
                         <DockPanel LastChildFill="True">
+                            <Button x:Name="DismissElevationHint" DockPanel.Dock="Right" Content="知道了" Style="{StaticResource QuietButton}"
+                                    Click="DismissElevationClicked" Height="25" MinHeight="25" Margin="5,0,0,0" Padding="7,0" />
                             <Button DockPanel.Dock="Right" Content="以管理员身份重启" Click="ElevationClicked" Height="25" MinHeight="25" Margin="7,0,0,0" Padding="8,0" />
                             <ui:LineIcon Width="16" Height="16" Symbol="warn" Foreground="{DynamicResource WarningBrush}" Margin="0,0,8,0" />
-                            <TextBlock Text="当前未以管理员身份运行，在游戏内使用全局快捷键可能不生效。" TextWrapping="Wrap" FontSize="12"
+                            <TextBlock Text="当前以普通权限运行。如果游戏内快捷键无效，可在「快捷键」页以管理员身份重启。" TextWrapping="Wrap" FontSize="12"
                                        Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
                         </DockPanel>
                     </Border>
                     <Grid Grid.Row="2">
-                        <ScrollViewer x:Name="GuidePage" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" SizeChanged="GuidePageResized">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                        <Border Visibility="{Binding Visibility, ElementName=GuidePage}" BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="0,0,0,1" Padding="17,5">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <ComboBox x:Name="GuideFolderFilter" Style="{StaticResource CompactComboBox}" Width="158" Margin="0,0,8,0"
+                                              AutomationProperties.Name="视频分类" DisplayMemberPath="Name" SelectedValuePath="Id"
+                                              ToolTip="{Binding SelectedItem.Name, RelativeSource={RelativeSource Self}}" SelectionChanged="GuideFolderFilterChanged" />
+                                    <Button x:Name="NewGuideFolder" Style="{StaticResource CompactButton}" Content="新建视频分类" Click="NewGuideFolderClicked" />
+                                    <Button x:Name="RenameGuideFolder" Style="{StaticResource CompactButton}" Content="重命名" Click="RenameGuideFolderClicked" Visibility="Collapsed" />
+                                    <Button x:Name="DeleteGuideFolder" Style="{StaticResource DangerButton}" Height="29" MinHeight="29" Padding="8,0"
+                                            Content="删除分类" Click="DeleteGuideFolderClicked" Visibility="Collapsed" />
+                                </WrapPanel>
+                                <StackPanel x:Name="GuideFolderNameForm" Visibility="Collapsed" Margin="0,6,0,0">
+                                    <WrapPanel>
+                                        <TextBox x:Name="GuideFolderName" Width="198" MinHeight="29" MaxLength="40" Tag="分类名称"
+                                                 Margin="0,0,8,0" AutomationProperties.Name="分类名称" KeyDown="GuideFolderNameKeyDown" />
+                                        <Button Style="{StaticResource PrimaryButton}" Height="29" MinHeight="29" Padding="9,0"
+                                                Content="保存" Click="SaveGuideFolderClicked" />
+                                        <Button Style="{StaticResource CompactButton}" Content="取消" Click="CancelGuideFolderClicked" />
+                                    </WrapPanel>
+                                    <TextBlock x:Name="GuideFolderNameError" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,4,0,0"
+                                               Foreground="{DynamicResource DangerBrush}" AutomationProperties.LiveSetting="Polite" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        <ScrollViewer x:Name="GuidePage" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" SizeChanged="GuidePageResized">
                             <Grid x:Name="GuideLayout">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition x:Name="DetailColumn" Width="306" /></Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions><RowDefinition x:Name="QueueLayoutRow" Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
@@ -322,6 +350,12 @@
                                                             <DockPanel Margin="0,7,0,0"><TextBlock DockPanel.Dock="Left" Text="当前分段" Style="{StaticResource Tip}" Margin="0,0,10,0" />
                                                                 <TextBlock x:Name="PartTitle" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="12" TextAlignment="Right" TextWrapping="Wrap" /></DockPanel>
                                                             <DockPanel Margin="0,7,0,0"><TextBlock x:Name="WatchedAt" DockPanel.Dock="Right" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="12" /><TextBlock Text="最近观看" Style="{StaticResource Tip}" /></DockPanel>
+                                                            <DockPanel Margin="0,7,0,0">
+                                                                <ComboBox x:Name="GuideFolderPicker" DockPanel.Dock="Right" Width="148" Style="{StaticResource CompactComboBox}"
+                                              AutomationProperties.Name="视频所属分类" DisplayMemberPath="Name" SelectedValuePath="Id"
+                                                                          ToolTip="{Binding SelectedItem.Name, RelativeSource={RelativeSource Self}}" SelectionChanged="GuideFolderPickerChanged" />
+                                    <TextBlock Text="放入分类" Style="{StaticResource Tip}" VerticalAlignment="Center" />
+                                                            </DockPanel>
                                                         </StackPanel>
                                                     </Border>
                                                     <Grid Margin="0,16,0,0">
@@ -342,7 +376,9 @@
                                 </Border>
                             </Grid>
                         </ScrollViewer>
-                        <ScrollViewer x:Name="PlayerPage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                        <ContentControl x:Name="FirstGuide" Grid.Row="1" Focusable="False" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Visibility="{Binding Visibility, ElementName=GuidePage}" />
+                        <ScrollViewer x:Name="PlayerPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
                             <StackPanel Margin="18,16,18,4" MaxWidth="940">
                                 <GroupBox Style="{StaticResource SettingCard}" Header="窗口行为" Tag="player">
                                     <StackPanel>
@@ -411,12 +447,16 @@
                                 </GroupBox>
                             </StackPanel>
                         </ScrollViewer>
-                        <ScrollViewer x:Name="ShortcutsPage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                        <ScrollViewer x:Name="ShortcutsPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
                             <StackPanel Margin="18,16,18,24" MaxWidth="940">
                                 <TextBlock Text="点击键位后按下按键或鼠标侧键。录组合侧键时，先按住右键再按侧键。按 Esc 取消录制。" Style="{StaticResource Tip}" Margin="0,0,0,12" />
                                 <Border Padding="9,7" BorderBrush="{DynamicResource SeparatorBrush}" BorderThickness="1" Background="{DynamicResource FieldBrush}" CornerRadius="6" Margin="0,0,0,10">
-                                    <DockPanel><Ellipse Width="5" Height="5" Fill="{DynamicResource DimBrush}" VerticalAlignment="Center" Margin="0,0,7,0" />
-                                        <TextBlock x:Name="ShortcutStatus" Text="快捷键在浮窗启动后生效。" Style="{StaticResource Tip}" /></DockPanel>
+                                    <DockPanel>
+                                        <Button x:Name="ShortcutElevation" DockPanel.Dock="Right" Content="以管理员身份重启" Click="ElevationClicked"
+                                                Height="25" MinHeight="25" Padding="8,0" Margin="8,0,0,0" ToolTip="游戏内快捷键无效时可尝试。仅本次重启申请管理员权限。" />
+                                        <Ellipse Width="5" Height="5" Fill="{DynamicResource DimBrush}" VerticalAlignment="Center" Margin="0,0,7,0" />
+                                        <TextBlock x:Name="ShortcutStatus" Text="快捷键在浮窗启动后生效。" Style="{StaticResource Tip}" VerticalAlignment="Center" />
+                                    </DockPanel>
                                 </Border>
                                 <GroupBox Style="{StaticResource SettingCard}" Tag="shortcuts">
                                     <GroupBox.Header><DockPanel><Button Content="恢复默认" Click="ResetKeysClicked" DockPanel.Dock="Right" Height="28" MinHeight="28" Margin="0" />
@@ -443,10 +483,23 @@
                                 <ContentControl x:Name="GamepadSettings" />
                             </StackPanel>
                         </ScrollViewer>
-                        <ScrollViewer x:Name="BearingPage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                        <ScrollViewer x:Name="BearingPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
                             <ContentControl x:Name="BearingSettings" Margin="18,16,18,24" MaxWidth="940" />
                         </ScrollViewer>
-                        <ScrollViewer x:Name="SettingsPage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                        <ScrollViewer x:Name="AssistancePage" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                            <StackPanel Margin="18,16,18,24" MaxWidth="940">
+                                <GroupBox Style="{StaticResource SettingCard}" Header="原神" Tag="assistance">
+                                    <CheckBox x:Name="AutoStory" Tag="play" Style="{StaticResource SettingSwitch}" Click="AutoStoryChanged" AutomationProperties.Name="自动剧情">
+                                        <StackPanel>
+                                            <TextBlock Text="自动剧情" FontWeight="SemiBold" />
+                                            <TextBlock Text="原神在前台时快速推进对白并自动选择选项。可独立于视频浮窗运行。" Style="{StaticResource Tip}" />
+                                            <TextBlock Text="开启后会自动领取每日委托奖励，并领取探索派遣奖励后重新派遣。" Style="{StaticResource Tip}" />
+                                        </StackPanel>
+                                    </CheckBox>
+                                </GroupBox>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <ScrollViewer x:Name="SettingsPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
                             <StackPanel Margin="18,16,18,24" MaxWidth="940">
                                 <GroupBox Style="{StaticResource SettingCard}" Header="外观" Tag="sliders">
                                     <Border Style="{StaticResource SettingLine}">
@@ -477,7 +530,7 @@
             <Border x:Name="GuideDialog" Width="450" VerticalAlignment="Center" HorizontalAlignment="Center" CornerRadius="9"
                     Background="{DynamicResource DialogBrush}" BorderBrush="{DynamicResource StrongBorderBrush}" BorderThickness="1" KeyboardNavigation.TabNavigation="Cycle">
                 <StackPanel>
-                    <TextBlock Text="添加视频" FontWeight="SemiBold" FontSize="16" Margin="16,13,16,0" />
+                    <TextBlock x:Name="AddHeading" Text="添加视频" FontWeight="SemiBold" FontSize="16" Margin="16,13,16,0" />
                     <StackPanel Margin="16,12,16,15">
                         <TextBlock Text="B 站视频链接" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,6" />
                         <Grid>

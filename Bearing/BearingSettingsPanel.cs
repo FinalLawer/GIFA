@@ -59,6 +59,11 @@ internal sealed class BearingSettingsPanel : StackPanel
             HideNameForm();
             layer.UsePreset(id);
         };
+        var showLayoutPicker = SettingsRows.Switch("浮窗显示 UP 主切换");
+        showLayoutPicker.IsChecked = settings.ShowBearingLayoutPicker;
+        showLayoutPicker.Checked += (_, _) => layer.SetLayoutPickerVisible(true);
+        showLayoutPicker.Unchecked += (_, _) => layer.SetLayoutPickerVisible(false);
+        AddToRow(picker, showLayoutPicker);
         makeDefault = Button("设为启动默认", () =>
         {
             preferences.SetDefault();

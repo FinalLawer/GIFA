@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows.Threading;
 using Gifa.Core;
@@ -36,6 +37,7 @@ internal sealed class BrowserPlayer : IDisposable
     private bool disposed;
     private bool configured;
     private bool autoplay;
+    private bool keepPausedOnReady;
     private bool pass;
     private bool dimmed;
     private bool translucent;
@@ -122,9 +124,9 @@ internal sealed class BrowserPlayer : IDisposable
         if (!disposed) chrome.SetPartOptions(parts, Video?.Part);
     }
 
-    public void SetLayoutOptions(IReadOnlyList<(string Id, string Name)> layouts, string? activeId)
+    public void SetLayoutOptions(IReadOnlyList<(string Id, string Name)> layouts, string? activeId, bool showPicker)
     {
-        if (!disposed) chrome.SetLayoutOptions(layouts, activeId);
+        if (!disposed) chrome.SetLayoutOptions(layouts, activeId, showPicker);
     }
 
     public void SetVideoTitle(string title)
@@ -185,12 +187,13 @@ internal sealed class BrowserPlayer : IDisposable
             created.DefaultBackgroundColor = System.Drawing.Color.Black;
             var core = created.CoreWebView2;
             WebSession.Secure(core);
+            core.ProcessFailed += OnProcessFailed;
             await core.AddScriptToExecuteOnDocumentCreatedAsync(await Bridge.Value);
             if (disposed) throw new ObjectDisposedException(nameof(BrowserPlayer));
+            if (!ReferenceEquals(controller, created)) throw new InvalidOperationException("播放页进程已退出，请重试。");
             core.NavigationStarting += OnNavigation;
             core.NavigationCompleted += OnNavigationCompleted;
             core.WebMessageReceived += Receive;
-            core.ProcessFailed += OnProcessFailed;
             GeometryChanged();
             OnVisibility();
         }
@@ -210,6 +213,7 @@ internal sealed class BrowserPlayer : IDisposable
         resumeAttemptAt = 0;
         resumeAttempts = 0;
         autoplay = play;
+        keepPausedOnReady = !play;
         configured = false;
         applyingInitialPreferences = false;
         expectNavigation = true;
@@ -229,12 +233,13 @@ internal sealed class BrowserPlayer : IDisposable
             if (disposed || !ReferenceEquals(expected, request)) return;
             if (Core is not { } core) throw new InvalidOperationException("播放页未初始化。");
             core.IsMuted = true;
-            core.Navigate(request.Url.AbsoluteUri);
+            core.Navigate(BiliAddress.VideoUrl(request.Id, request.Part, play).AbsoluteUri);
         }
         catch (Exception error)
         {
             if (disposed || !ReferenceEquals(expected, request)) return;
             if (initialization?.IsFaulted == true) initialization = null;
+            StartupLog.Write("打开播放页失败", error);
             ShowLoadFailure("无法打开播放页：" + error.Message);
         }
     }
@@ -274,7 +279,11 @@ internal sealed class BrowserPlayer : IDisposable
         expectNavigation = false;
         if (BiliAddress.Parse(args.Uri) is { } upcoming && !Equals(upcoming, expected))
         {
-            if (expected?.Id.StartsWith("av", StringComparison.Ordinal) != true || !args.IsRedirected) resume = 0;
+            if (expected?.Id.StartsWith("av", StringComparison.Ordinal) != true || !args.IsRedirected || upcoming.Part != expected.Part)
+            {
+                resume = 0;
+                keepPausedOnReady = false;
+            }
             expected = upcoming;
         }
         if (!loadPending && expected is { } video)
@@ -300,9 +309,11 @@ internal sealed class BrowserPlayer : IDisposable
     {
         var kind = args.ProcessFailedKind;
         if (kind is not (CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited)) return;
+        var failedController = controller;
         _ = fade.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
         {
-            if (disposed || !ReferenceEquals(Core, sender)) return;
+            if (disposed || failedController is null || !ReferenceEquals(controller, failedController)) return;
+            StartupLog.Write($"WebView2 播放进程退出（{kind}）");
             if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
             {
                 ReleaseBrowser();
@@ -354,7 +365,11 @@ internal sealed class BrowserPlayer : IDisposable
             }
             if (Video is { } old && (old.Id != address.Id || old.Part != address.Part))
             {
-                if (!Equals(expected, address)) resume = 0;
+                if (!Equals(expected, address))
+                {
+                    resume = 0;
+                    keepPausedOnReady = false;
+                }
                 configured = false;
             }
             Video = expected = address;
@@ -372,10 +387,13 @@ internal sealed class BrowserPlayer : IDisposable
             {
                 configured = true;
                 var navigation = navigationId;
+                // Preserving pause is a one-shot instruction for this explicit open, not a policy for later parts.
+                bool? play = autoplay ? true : keepPausedOnReady ? false : null;
+                keepPausedOnReady = false;
                 applyingInitialPreferences = true;
                 try
                 {
-                    await CommandAsync("ready", Preferences(autoplay));
+                    await CommandAsync("ready", Preferences(play));
                     if (disposed || navigation != navigationId || expectNavigation) return;
                     await CommandAsync("compact", window.Immersive);
                     await CommandAsync("subtitles", settings.EnableSubtitle && window.Visible);
@@ -387,17 +405,19 @@ internal sealed class BrowserPlayer : IDisposable
                     }
                 }
                 finally { if (navigation == navigationId) applyingInitialPreferences = false; }
-                // The first subtitle update can arrive while setup messages are still suppressed.
+                // Initial subtitle replies can arrive while setup messages are still suppressed (also when paused).
                 if (!disposed && navigation == navigationId && !expectNavigation && (resume > .5 || settings.EnableSubtitle && window.Visible))
                     await CommandAsync("sample");
                 return;
             }
             if (applyingInitialPreferences) return;
+            if (sample.Kind == "resume-login")
+                Notice?.Invoke(window.Immersive ? "B 站弹出了登录提示，请退出沉浸后在网页中处理。" : "B 站弹出了登录提示，请在播放页处理后继续。");
             if (resume > .5)
             {
                 var target = sample.Duration > 0 ? Math.Min(resume, Math.Max(0, sample.Duration - 1)) : resume;
                 if (!sample.Seeking && Math.Abs(sample.Position - target) <= .8) resume = 0;
-                else if (sample.Duration > 0 && !sample.Seeking && (sample.Playing || !autoplay))
+                else if (sample.Duration > 0 && !sample.Seeking)
                 {
                     var now = Environment.TickCount64;
                     if (resumeAttemptAt != 0 && now - resumeAttemptAt < 800) return;
@@ -422,9 +442,10 @@ internal sealed class BrowserPlayer : IDisposable
                 settings.Volume = sample.Volume;
                 PreferencesChanged?.Invoke();
             }
-            if (sample.Kind == "ratechange" && hold is null && Math.Abs(settings.Rate - sample.Rate) > .002)
+            if (sample.Kind == "rate-selected" && hold is null && Math.Abs(settings.Rate - sample.Rate) > .002)
             {
                 settings.Rate = sample.Rate;
+                chrome.PaintPreferences(settings.Rate, hold, settings.Muted || settings.Volume == 0);
                 PreferencesChanged?.Invoke();
             }
             if (!sample.Seeking && (resume <= 0 || sample.Position >= resume - 1)) Sampled?.Invoke(sample, address);
@@ -437,9 +458,10 @@ internal sealed class BrowserPlayer : IDisposable
         double.IsFinite(value.Duration) && value.Duration is >= 0 and < 604800 &&
         value.Volume is >= 0 and <= 1 && value.Rate is >= .25 and <= 3 && value.Subtitle is { Length: <= 500 };
 
-    private object Preferences(bool play = false) => new
+    private object Preferences(bool? play = null) => new
     {
-        volume = settings.Volume, muted = settings.Muted, rate = hold ?? settings.Rate, autoplay = play, leanPage = settings.LeanPage
+        volume = settings.Volume, muted = settings.Muted, rate = settings.Rate, heldRate = hold,
+        autoplay = play, resumePosition = play == true ? resume : 0, leanPage = settings.LeanPage
     };
 
     public async Task<string> CommandAsync(string action, object? value = null)
@@ -516,20 +538,33 @@ internal sealed class BrowserPlayer : IDisposable
     private void GeometryChanged()
     {
         if (disposed) return;
-        UpdateBrowserVisibility();
-        if (controller is not null)
-        {
-            var content = window.ContentBounds;
-            if (content.Width > 0 && content.Height > 0 && controller.Bounds != content) controller.Bounds = content;
-            controller.NotifyParentWindowPositionChanged();
-        }
+        UpdateBrowserVisibility(updateBounds: true);
         PresentationChanged?.Invoke();
     }
 
-    private void UpdateBrowserVisibility()
+    private void UpdateBrowserVisibility(bool updateBounds = false)
     {
         var showMedia = window.Visible && (loadPending || !chrome.StageVisible);
-        if (controller is { } active && active.IsVisible != showMedia) active.IsVisible = showMedia;
+        if (controller is { } active)
+        {
+            try
+            {
+                if (active.IsVisible != showMedia) active.IsVisible = showMedia;
+                if (updateBounds)
+                {
+                    var content = window.ContentBounds;
+                    if (content.Width > 0 && content.Height > 0 && active.Bounds != content) active.Bounds = content;
+                    active.NotifyParentWindowPositionChanged();
+                }
+            }
+            catch (InvalidOperationException error) when (error.InnerException is COMException { HResult: unchecked((int)0x8007139F) })
+            {
+                ReleaseBrowser();
+                initialization = null;
+                StartupLog.Write("WebView2 播放控件已关闭", error);
+                ShowLoadFailure("播放页进程已退出，请重试。");
+            }
+        }
         chrome.Layout(window.ChromeBounds, allowStatusCover: !loadPending || !documentReady);
     }
 

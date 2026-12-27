@@ -4,19 +4,23 @@ param(
   [string]$Dotnet = 'dotnet',
   [string]$PortablePayload = '',
   [string]$NsisArchive = '',
+  [switch]$Beta,
   [switch]$TestVariant,
-  [string]$TestRoot = ''
+  [string]$TestRoot = '',
+  [ValidateRange(1, 999)][int]$BetaRevision
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'The GIFA installer must be built on Windows.' }
-$Version = ([xml][IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Gifa.Desktop.csproj'))).SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+$Version = ([xml][IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Gifa.Desktop.csproj'))).SelectSingleNode('/Project/PropertyGroup/VersionPrefix').InnerText
 if ($Version -notmatch '^\d{1,5}\.\d{1,5}\.\d{1,5}$' -or ($Version.Split('.') | Where-Object { [int]$_ -gt 65535 })) {
   throw 'The project version must be three numeric Windows version components.'
 }
-$Artifact = if ($TestVariant) { "GIFA-$Version-win-x64-InstallerTest.exe" } else { "GIFA-$Version-win-x64-Setup.exe" }
+if ($BetaRevision -and !$Beta) { throw '-BetaRevision requires -Beta.' }
+$VersionLabel = if ($BetaRevision) { "$Version-beta.$BetaRevision" } elseif ($Beta) { "$Version-beta" } else { $Version }
+$Artifact = if ($TestVariant) { "GIFA-$VersionLabel-win-x64-InstallerTest.exe" } else { "GIFA-$VersionLabel-win-x64-Setup.exe" }
 if (-not $Output) { $Output = Join-Path (Split-Path -Parent $PSScriptRoot) $(if ($TestVariant) { 'GIFA-artifacts\installer-test' } else { 'GIFA-artifacts\installer' }) }
 $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 if (Test-Path -LiteralPath $Destination) { throw 'Use a new installer output directory.' }
@@ -107,6 +111,10 @@ function Write-PayloadInclude([string]$Payload, [string]$IncludePath) {
   Assert-X64Image (Join-Path $Payload 'GIFA.exe')
   Assert-X64Image (Join-Path $Payload 'runtime\coreclr.dll')
   Assert-X64Image (Join-Path $Payload 'runtime\WebView2Loader.dll')
+  $ProductVersion = (Get-Item -LiteralPath (Join-Path $Payload 'runtime\GIFA.dll')).VersionInfo.ProductVersion
+  if (($ProductVersion -split '\+', 2)[0] -cne $VersionLabel) {
+    throw "The portable payload version '$ProductVersion' does not match '$VersionLabel'."
+  }
 
   $Layout = Get-PayloadLayout $Files
   $LegacyFiles = foreach ($Name in $Files) {
@@ -186,7 +194,9 @@ try {
     if ($Destination.StartsWith($Payload.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Installer output must be outside the portable payload.' }
   } else {
     $Payload = Join-Path $WorkDir 'portable'
-    & (Join-Path $PSScriptRoot 'Build.ps1') -Publish -Portable -Output $Payload -Dotnet $Dotnet
+    $BuildOptions = @{ Publish = $true; Portable = $true; Output = $Payload; Dotnet = $Dotnet; Beta = $Beta }
+    if ($BetaRevision) { $BuildOptions.BetaRevision = $BetaRevision }
+    & (Join-Path $PSScriptRoot 'Build.ps1') @BuildOptions
     if ($LASTEXITCODE -ne 0) { throw "Portable build failed ($LASTEXITCODE)." }
   }
   $PayloadInclude = Join-Path $WorkDir 'Payload.nsh'
@@ -220,7 +230,7 @@ try {
   foreach ($Path in @($Payload,$PayloadInclude,$SetupPath,$Icon,$TestRoot)) {
     if ($Path -match '["`$]') { throw "Path cannot be represented by an NSIS build define: $Path" }
   }
-  $CompilerArgs = @('/NOCONFIG','/WX','/V2','/INPUTCHARSET','UTF8',"/DPRODUCT_VERSION=$Version", "/DPAYLOAD_DIR=$Payload",
+  $CompilerArgs = @('/NOCONFIG','/WX','/V2','/INPUTCHARSET','UTF8',"/DPRODUCT_VERSION=$Version", "/DVERSION_LABEL=$VersionLabel", "/DPAYLOAD_DIR=$Payload",
     "/DPAYLOAD_INCLUDE=$PayloadInclude", "/DSETUP_PATH=$SetupPath", "/DAPP_ICON=$Icon")
   if ($TestVariant) { $CompilerArgs += '/DTEST_VARIANT' }
   if ($TestRoot) { $CompilerArgs += "/DTEST_ROOT=$TestRoot" }

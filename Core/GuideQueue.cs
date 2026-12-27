@@ -7,10 +7,13 @@ namespace Gifa.Core;
 
 public enum GuideStatus { Queued, InProgress, Completed }
 
+public sealed record GuideFolder(string Id, string Name);
+
 public sealed class GuideEntry
 {
     public string Id { get; set; } = string.Empty;
     public string? AvAlias { get; set; }
+    public string? FolderId { get; set; }
     public string Title { get; set; } = string.Empty;
     public string Owner { get; set; } = string.Empty;
     public string Cover { get; set; } = string.Empty;
@@ -36,6 +39,10 @@ public static class GuideQueue
 {
     public const int MaxEntries = 100;
     public const int MaxParts = 3000;
+    internal const int MaxFolders = 100;
+    internal const int MaxFolderNameLength = 40;
+    internal const string AllFoldersLabel = "全部攻略";
+    internal const string UnfiledLabel = "未归类";
 
     public static GuideEntry? Find(AppSettings settings, string id)
     {
@@ -43,7 +50,7 @@ public static class GuideQueue
         return normalized is null ? null : FindById(settings.Guides, normalized);
     }
 
-    public static GuideEntry Add(AppSettings settings, BiliVideo video, BiliMetadata? metadata = null)
+    public static GuideEntry Add(AppSettings settings, BiliVideo video, BiliMetadata? metadata = null, string? folderId = null)
     {
         var (id, alias, info) = Identify(settings.Guides, video, metadata);
         var existing = Reconcile(settings.Guides, id, alias);
@@ -57,7 +64,11 @@ public static class GuideQueue
         if (settings.Guides.Count >= MaxEntries)
             throw new InvalidOperationException($"The guide queue is full ({MaxEntries} entries).");
 
-        var entry = new GuideEntry { Id = id, AvAlias = alias, Part = ClampPart(video.Part, count) };
+        var entry = new GuideEntry
+        {
+            Id = id, AvAlias = alias, Part = ClampPart(video.Part, count),
+            FolderId = FindFolder(settings, folderId)?.Id
+        };
         FillMetadata(entry, info?.Title, info?.Owner, info?.Cover, count, entry.Part, PartTitle(info, entry.Part));
         settings.Guides.Add(entry);
         PromoteLastVideo(settings, id, alias);
@@ -183,6 +194,44 @@ public static class GuideQueue
     public static bool Remove(AppSettings settings, string id) =>
         Find(settings, id) is { } entry && settings.Guides.Remove(entry);
 
+    internal static GuideFolder? FindFolder(AppSettings settings, string? id) =>
+        settings.GuideFolders.Find(folder => string.Equals(folder.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    internal static GuideFolder CreateFolder(AppSettings settings, string input)
+    {
+        if (settings.GuideFolders.Count >= MaxFolders)
+            throw new InvalidOperationException($"最多可创建 {MaxFolders} 个视频分类。");
+        var folder = new GuideFolder(Guid.NewGuid().ToString("N"), RequireFolderName(settings, input));
+        settings.GuideFolders.Add(folder);
+        return folder;
+    }
+
+    internal static bool RenameFolder(AppSettings settings, string id, string input)
+    {
+        var index = settings.GuideFolders.FindIndex(folder => folder.Id == id);
+        if (index < 0) return false;
+        var name = RequireFolderName(settings, input, id);
+        settings.GuideFolders[index] = settings.GuideFolders[index] with { Name = name };
+        return true;
+    }
+
+    internal static bool RemoveFolder(AppSettings settings, string id)
+    {
+        if (FindFolder(settings, id) is not { } folder || !settings.GuideFolders.Remove(folder)) return false;
+        foreach (var entry in settings.Guides.Where(entry => entry.FolderId == folder.Id))
+            entry.FolderId = null;
+        return true;
+    }
+
+    internal static bool MoveToFolder(AppSettings settings, string id, string? folderId)
+    {
+        var folder = FindFolder(settings, folderId);
+        if (Find(settings, id) is not { } entry || (folderId is not null && folder is null) || entry.FolderId == folder?.Id)
+            return false;
+        entry.FolderId = folder?.Id;
+        return true;
+    }
+
     public static IReadOnlyList<GuideEntry> Search(AppSettings settings, string? query = null, GuideStatus? status = null)
     {
         var text = query?.Trim();
@@ -197,7 +246,40 @@ public static class GuideQueue
 
     internal static int ClampPart(int part, int pageCount = 0) => Math.Clamp(part, 1, pageCount > 0 ? Math.Min(pageCount, MaxParts) : MaxParts);
 
-    internal static List<GuideEntry> Sanitize(IEnumerable<GuideEntry>? raw)
+    internal static List<GuideFolder> SanitizeFolders(IEnumerable<GuideFolder>? raw)
+    {
+        var folders = new List<GuideFolder>();
+        foreach (var source in raw ?? [])
+        {
+            if (source is null || NormalizeFolderId(source.Id) is not { } id || NormalizeFolderName(source.Name) is not { } name ||
+                folders.Any(folder => folder.Id == id || string.Equals(folder.Name, name, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            folders.Add(new(id, name));
+            if (folders.Count == MaxFolders) break;
+        }
+        return folders;
+    }
+
+    private static string? NormalizeFolderId(string? input) =>
+        Guid.TryParseExact(input, "N", out var id) ? id.ToString("N") : null;
+
+    private static string? NormalizeFolderName(string? input)
+    {
+        var name = input?.Trim();
+        return name is { Length: > 0 and <= MaxFolderNameLength } && !name.Any(char.IsControl) &&
+            name is not (AllFoldersLabel or UnfiledLabel) ? name : null;
+    }
+
+    private static string RequireFolderName(AppSettings settings, string input, string? currentId = null)
+    {
+        if (NormalizeFolderName(input) is not { } name)
+            throw new InvalidOperationException($"请输入 1 至 {MaxFolderNameLength} 个字符的分类名称，避开「{AllFoldersLabel}」和「{UnfiledLabel}」。");
+        if (settings.GuideFolders.Any(folder => folder.Id != currentId && string.Equals(folder.Name, name, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("已存在同名视频分类。");
+        return name;
+    }
+
+    internal static List<GuideEntry> Sanitize(IEnumerable<GuideEntry>? raw, IReadOnlySet<string> folderIds)
     {
         var entries = new List<GuideEntry>();
         if (raw is null)
@@ -223,9 +305,11 @@ public static class GuideQueue
             if (entries.Count == MaxEntries && existingCanonical is null &&
                 (alias is null || !entries.Any(entry => entry.Id == alias)))
                 continue;
+            var folderId = NormalizeFolderId(source.FolderId);
             entries.Add(new()
             {
                 Id = id, AvAlias = alias, Title = CoreValues.Text(source.Title, 256),
+                FolderId = folderId is not null && folderIds.Contains(folderId) ? folderId : null,
                 Owner = CoreValues.Text(source.Owner, 128), Cover = BiliAddress.CoverUrl(source.Cover),
                 Part = part, PageCount = count, PartTitle = samePart ? CoreValues.Text(source.PartTitle, 256) : string.Empty,
                 Position = duration > 0 ? Math.Min(position, duration) : position, Duration = duration,
@@ -271,6 +355,7 @@ public static class GuideQueue
         if (redundant is not null)
         {
             FillMetadata(best, redundant.Title, redundant.Owner, redundant.Cover, redundant.PageCount, redundant.Part, redundant.PartTitle);
+            best.FolderId ??= redundant.FolderId;
             guides.Remove(redundant);
         }
         best.Id = id;

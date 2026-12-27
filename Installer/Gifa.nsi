@@ -58,9 +58,9 @@ OutFile "${SETUP_PATH}"
 InstallDir "${DEFAULT_INSTDIR}"
 VIProductVersion "${PRODUCT_VERSION}.0"
 VIAddVersionKey /LANG=1033 "ProductName" "${PRODUCT_TITLE}"
-VIAddVersionKey /LANG=1033 "FileDescription" "${PRODUCT_TITLE} Setup"
+VIAddVersionKey /LANG=1033 "FileDescription" "${PRODUCT_TITLE} ${VERSION_LABEL} Setup"
 VIAddVersionKey /LANG=1033 "FileVersion" "${PRODUCT_VERSION}"
-VIAddVersionKey /LANG=1033 "ProductVersion" "${PRODUCT_VERSION}"
+VIAddVersionKey /LANG=1033 "ProductVersion" "${VERSION_LABEL}"
 VIAddVersionKey /LANG=1033 "CompanyName" "FinalLawer"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "GIFA contributors"
 
@@ -247,8 +247,6 @@ Section -Install
   ${EndIf}
   Call ValidateInstall
   Call CheckDestinationWritable
-  Call RequireWebView2
-  Call ValidateInstall
 
   ClearErrors
   StrCpy $InstallStep "$(InstallDirectoryStep)$\r$\n$INSTDIR"
@@ -289,6 +287,7 @@ Section -Install
     DetailPrint "$(IntegrationWarningText)"
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(IntegrationWarningText)" /SD IDOK
   ${EndIf}
+  Call OfferWebView2
   Goto install_done
 install_failed:
   !insertmacro Fail 5 "$(InstallFailed)"
@@ -337,13 +336,14 @@ Function RegisterWithWindows
   WriteINIStr "${TEST_REGISTRATION}" "GIFA" "InstallIdentity" "${PRODUCT_ID}"
   WriteINIStr "${TEST_REGISTRATION}" "GIFA" "InstallLocation" "$INSTDIR"
   WriteINIStr "${TEST_REGISTRATION}" "GIFA" "PayloadLayout" "${PAYLOAD_LAYOUT}"
+  WriteINIStr "${TEST_REGISTRATION}" "GIFA" "DisplayVersion" "${VERSION_LABEL}"
   WriteINIStr "${TEST_REGISTRATION}" "GIFA" "DesktopShortcut" "$HadDesktopLink"
 !else
   WriteRegStr HKCU "${ARP_KEY}" "InstallIdentity" "${PRODUCT_ID}"
   WriteRegStr HKCU "${ARP_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${ARP_KEY}" "PayloadLayout" "${PAYLOAD_LAYOUT}"
   WriteRegStr HKCU "${ARP_KEY}" "DisplayName" "${PRODUCT_TITLE}"
-  WriteRegStr HKCU "${ARP_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
+  WriteRegStr HKCU "${ARP_KEY}" "DisplayVersion" "${VERSION_LABEL}"
   WriteRegStr HKCU "${ARP_KEY}" "Publisher" "FinalLawer"
   WriteRegStr HKCU "${ARP_KEY}" "DisplayIcon" "${APP_EXE},0"
   WriteRegStr HKCU "${ARP_KEY}" "UninstallString" '"${UNINSTALLER}"'
@@ -836,6 +836,60 @@ write_probe_failed:
   !insertmacro Fail 5 "$(InstallDirNotWritable)"
 FunctionEnd
 
+Function RequirePortableFile
+  Call CheckRegularFile
+  ${If} $Attributes == -1
+    !insertmacro Fail 2 "$(ForeignInstall)"
+  ${EndIf}
+  StrCpy $7 0
+  System::Call 'version::GetFileVersionInfoSizeW(w "$Candidate", *i .r0) i.r1'
+  ${If} $1 > 0
+    System::Alloc $1
+    Pop $2
+    ${If} $2 != 0
+      System::Call 'version::GetFileVersionInfoW(w "$Candidate", i 0, i r1, p r2) i.r0'
+      ${If} $0 != 0
+        System::Call 'version::VerQueryValueW(p r2, w "\VarFileInfo\Translation", *p .r3, *i .r4) i.r0'
+        ${If} $0 != 0
+        ${AndIf} $4 >= 4
+          System::Call '*$3(&i2 .r5, &i2 .r6)'
+          IntFmt $5 "%04x" $5
+          IntFmt $6 "%04x" $6
+          System::Call 'version::VerQueryValueW(p r2, w "\StringFileInfo\$5$6\ProductName", *p .r3, *i .r4) i.r0'
+          ${If} $0 != 0
+            System::Call 'kernel32::lstrcpynW(w .r0, p r3, i ${NSIS_MAX_STRLEN}) p'
+            ${If} $0 == "GIFA"
+              System::Call 'version::VerQueryValueW(p r2, w "\StringFileInfo\$5$6\OriginalFilename", *p .r3, *i .r4) i.r0'
+              ${If} $0 != 0
+                System::Call 'kernel32::lstrcpynW(w .r0, p r3, i ${NSIS_MAX_STRLEN}) p'
+                ${If} $0 == "GIFA.dll"
+                  StrCpy $7 1
+                ${EndIf}
+              ${EndIf}
+            ${EndIf}
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+      System::Free $2
+    ${EndIf}
+  ${EndIf}
+  ${If} $7 != 1
+    !insertmacro Fail 2 "$(ForeignInstall)"
+  ${EndIf}
+FunctionEnd
+
+Function RequirePortablePayload
+  !insertmacro CheckShortcut "" "${UNINSTALLER}"
+  ${If} $Attributes != -1
+    !insertmacro Fail 2 "$(RenamePathOccupied)"
+  ${EndIf}
+  !insertmacro CheckDirectory "" "$INSTDIR\runtime"
+  StrCpy $Candidate "${APP_EXE}"
+  Call RequirePortableFile
+  StrCpy $Candidate "$INSTDIR\runtime\GIFA.dll"
+  Call RequirePortableFile
+FunctionEnd
+
 Function ValidateInstall
   StrCpy $ExistingInstall 0
 !ifdef LEGACY_PAYLOAD_LAYOUT
@@ -878,7 +932,8 @@ Function ValidateInstall
       ${AndIf} $R1 != ".."
         ${If} $R2 != 1
           FindClose $R0
-          !insertmacro Fail 2 "$(ForeignInstall)"
+          Call RequirePortablePayload
+          Goto check_payload
         ${ElseIf} $R1 != ".gifa-csharp-install.ini"
         ${AndIf} $R1 != "Uninstall.exe"
           FindClose $R0
@@ -892,6 +947,7 @@ Function ValidateInstall
     ${Loop}
     FindClose $R0
   ${EndIf}
+check_payload:
   !insertmacro CheckFile "" "${UNINSTALLER}"
 !ifdef LEGACY_PAYLOAD_LAYOUT
   ${If} $RenameUpgrade == 1

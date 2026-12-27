@@ -35,6 +35,10 @@ string electronFeed = JsonSerializer.Serialize(new[] { electron, draft, prerelea
 using (var noTrust = new ReleaseUpdates(new MockFeed(url => url == feedUrl ? Json(fullFeed) : Unexpected(url)), ""))
 {
     Require(await noTrust.CheckAsync(current, cancellation) == new ReleaseCheck(ReleaseState.NoTrust, target), "Missing pin forbids manifest/asset requests");
+Require(await noTrust.CheckAsync(target, cancellation, currentIsBeta: true) == new ReleaseCheck(ReleaseState.NoTrust, target),
+    "A beta can update to the formal release with the same version");
+Require((await noTrust.CheckAsync(new Version(0, 10, 1), cancellation, currentIsBeta: true)).State == ReleaseState.Current,
+    "A beta cannot update to an older release");
     await Rejects(() => noTrust.DownloadAsync(current, new(target, zipName, archive.Length, sha256, new Uri(AssetUrl(tag, zipName))), cancellation), "Missing pin forbids a fabricated offer");
 }
 using (var onlyElectron = new ReleaseUpdates(new MockFeed(url => url == feedUrl ? Json(electronFeed) : Unexpected(url)), publicKey))

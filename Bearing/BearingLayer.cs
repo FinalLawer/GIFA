@@ -85,6 +85,14 @@ internal sealed class BearingLayer : IDisposable
         save();
     }
 
+    internal void SetLayoutPickerVisible(bool visible)
+    {
+        if (disposed || settings.ShowBearingLayoutPicker == visible) return;
+        settings.ShowBearingLayoutPicker = visible;
+        save();
+        LayoutChanged?.Invoke();
+    }
+
     internal void UsePreset(string id)
     {
         if (disposed || !preferences.Select(id)) return;

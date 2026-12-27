@@ -1,6 +1,6 @@
 # GIFA 软件更新
 
-在「设置 → 软件更新」可手动检查 [官方 GitHub Releases](https://github.com/FinalLawer/GIFA/releases?q=csharp-v)。当前构建不附带受信公钥，只能检查更新并打开发布页手动下载。正式版 ZIP 名为 `GIFA-X.Y.Z-win-x64.zip`；退出后解压到新目录，不要覆盖旧版或已有程序目录。
+在「设置 → 软件更新」可手动检查 [官方 GitHub Releases](https://github.com/FinalLawer/GIFA/releases?q=csharp-v)。当前构建不附带受信公钥，只能检查更新并打开发布页手动下载。正式版 ZIP 名为 `GIFA-X.Y.Z-win-x64.zip`。退出 GIFA 后，可以将 ZIP 解压到现有 GIFA 绿色版目录并替换同名文件，或用安装程序覆盖已注册的安装目录。保留 ZIP 里没有的其他文件和数据。
 
 ## 正式版发布约定
 

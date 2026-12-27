@@ -54,6 +54,18 @@ SDK; WebView2 Runtime is provided separately by Microsoft. The distributed
 runtime/ LICENSES directory contains the notices from the bundled packages.
 These licenses do not replace GIFA's GPL-3.0-only license.
 
+The automatic dialogue feature uses the dialogue and option icon templates
+from Better Genshin Impact (babalae and contributors), licensed under GPLv3.
+The templates are included under Story/Assets, from the AutoSkip and AutoPick
+directories at commit 519bdfab546fc7885bbe54cb41b50a18685f5d15.
+Source: https://github.com/babalae/better-genshin-impact/tree/519bdfab546fc7885bbe54cb41b50a18685f5d15
+License: https://github.com/babalae/better-genshin-impact/blob/519bdfab546fc7885bbe54cb41b50a18685f5d15/LICENSE
+The commission and expedition follow-up templates (collect.png, re.png,
+primogem.png and btn_black_confirm.png) are from the AutoSkip and Common/Element
+directories in Better Genshin Impact 0.69.0, under the same license.
+Source: https://github.com/babalae/better-genshin-impact/tree/0.69.0/BetterGenshinImpact/GameTask
+License: https://github.com/babalae/better-genshin-impact/blob/0.69.0/LICENSE
+
 For historical Electron versions, Electron and the uiohook-napi binding are
 under MIT. The linked libUIOHook library is LGPL-3.0-or-later. Its notices,
 license and source information remain in that edition's LICENSES directory.

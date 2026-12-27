@@ -78,9 +78,9 @@ internal sealed class ProjectionLayer : IDisposable
             value => settings.DanmakuSpeed = value);
         speed.ToolTip = "只调整全屏投影弹幕的滚动速度，不改变视频倍速。100% 为默认速度。";
         var captionsRow = UI.SettingsRows.SwitchRow("底部字幕",
-            UI.SettingsRows.Text("将可用的 B 站视频字幕显示在屏幕底部。", muted: true, size: 12), out var captions);
+            UI.SettingsRows.Text("在浮窗所在屏幕的底部显示 B 站 CC 字幕。视频无字幕或字幕尚未解锁时不显示。", muted: true, size: 12), out var captions);
         captions.IsChecked = settings.EnableSubtitle;
-        captions.ToolTip = "请先在网页播放器中开启可用字幕。";
+        captions.ToolTip = "有可用字幕且网页字幕关闭时会尝试开启。可在 B 站播放器中选择语言；关闭投影不会关闭网页字幕。";
         coverage.IsEnabled = opacity.IsEnabled = scale.IsEnabled = speed.IsEnabled = settings.EnableDanmaku;
         danmaku.Checked += (_, _) => SetDanmaku(true);
         danmaku.Unchecked += (_, _) => SetDanmaku(false);

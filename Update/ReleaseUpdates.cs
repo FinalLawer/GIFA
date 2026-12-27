@@ -51,13 +51,14 @@ internal sealed class ReleaseUpdates : IDisposable
         version.Major <= ushort.MaxValue && version.Minor <= ushort.MaxValue && version.Build <= ushort.MaxValue &&
         version.ToString(3) == text ? version : null;
 
-    internal async Task<ReleaseCheck> CheckAsync(Version current, CancellationToken cancellationToken)
+    internal async Task<ReleaseCheck> CheckAsync(Version current, CancellationToken cancellationToken, bool currentIsBeta = false)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
         var latest = await FindLatestAsync(timeout.Token).ConfigureAwait(false);
         if (latest is not { } release) return new(ReleaseState.None);
-        if (release.Version <= current) return new(ReleaseState.Current, release.Version);
+        if (release.Version < current || (release.Version == current && !currentIsBeta))
+            return new(ReleaseState.Current, release.Version);
 
         string zipName = $"{AssetPrefix}-{release.Version}-win-x64.zip";
         var zip = FindAsset(release.Entry, release.Version, zipName, ArchiveBytes);
@@ -74,10 +75,10 @@ internal sealed class ReleaseUpdates : IDisposable
             : new(ReleaseState.Verified, release.Version, new(release.Version, zip.Name, zip.Size, sha256, zip.Url));
     }
 
-    internal async Task<byte[]> DownloadAsync(Version current, VerifiedUpdate offer, CancellationToken cancellationToken)
+    internal async Task<byte[]> DownloadAsync(Version current, VerifiedUpdate offer, CancellationToken cancellationToken, bool currentIsBeta = false)
     {
         if (!HasTrustConfiguration) throw new UpdateFailure("此构建没有受信的更新公钥。");
-        var check = await CheckAsync(current, cancellationToken).ConfigureAwait(false);
+        var check = await CheckAsync(current, cancellationToken, currentIsBeta).ConfigureAwait(false);
         if (check.Offer is not { } latest || latest != offer)
             throw new UpdateFailure("发行版本或签名已变更，请重新检查更新。");
 

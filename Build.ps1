@@ -1,4 +1,5 @@
-param([switch]$Publish, [string]$Dotnet = 'dotnet', [string]$Output = '', [switch]$Portable)
+param([switch]$Publish, [string]$Dotnet = 'dotnet', [string]$Output = '', [switch]$Portable, [switch]$Beta,
+  [ValidateRange(1, 999)][int]$BetaRevision, [switch]$DisableCetCompat)
 $ErrorActionPreference = 'Stop'
 $Project = Join-Path $PSScriptRoot 'Gifa.Desktop.csproj'
 $Config = Join-Path $PSScriptRoot 'NuGet.Config'
@@ -7,6 +8,12 @@ if ($Portable) {
   if (-not $Publish) { throw '-Portable requires -Publish.' }
   $Properties = @('-p:SelfContained=true', '-p:GifaPortableLayout=true', '-p:DebugType=None', '-p:DebugSymbols=false')
 }
+if ($BetaRevision -and !$Beta) { throw '-BetaRevision requires -Beta.' }
+if ($Beta) {
+  $Suffix = if ($BetaRevision) { "beta.$BetaRevision" } else { 'beta' }
+  $Properties += "-p:VersionSuffix=$Suffix"
+}
+if ($DisableCetCompat) { $Properties += '-p:CetCompat=false' }
 if ($Publish) {
   if (-not $Output) { $Output = Join-Path $PSScriptRoot $(if ($Portable) { 'output\portable' } else { 'output' }) }
   $Output = [IO.Path]::GetFullPath($Output)
@@ -17,7 +24,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($Publish) {
   & $Dotnet publish $Project -c Release --no-restore --disable-build-servers -p:UseSharedCompilation=false @Properties -o $Output
 } else {
-  & $Dotnet build $Project -c Release --no-restore --disable-build-servers -p:UseSharedCompilation=false
+  & $Dotnet build $Project -c Release --no-restore --disable-build-servers -p:UseSharedCompilation=false @Properties
   $Output = Join-Path $PSScriptRoot 'bin\Release\net10.0-windows10.0.19041.0\win-x64'
 }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

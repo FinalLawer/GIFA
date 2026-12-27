@@ -13,10 +13,15 @@ $Runtime = Join-Path $Source 'runtime'
 $Payload = $Source
 if (Test-Path -LiteralPath $Runtime -PathType Container) {
   $Payload = $Runtime
-  if (@(Get-ChildItem -LiteralPath $Source -Force | Where-Object { $_.Name -notin @('GIFA.exe','runtime') }).Count) {
-    throw 'The portable directory must contain only the launcher and runtime directory.'
+  if (@(Get-ChildItem -LiteralPath $Source -Force | Where-Object { $_.Name -notin @('GIFA.exe','runtime','WebView2Runtime') }).Count) {
+    throw 'The portable directory must contain only the launcher, runtime, and optional WebView2Runtime directory.'
   }
   if (-not (Test-Path -LiteralPath (Join-Path $Runtime 'coreclr.dll') -PathType Leaf)) { throw 'The portable runtime is missing.' }
+  $FixedRuntime = Join-Path $Source 'WebView2Runtime'
+  if ((Test-Path -LiteralPath $FixedRuntime) -and
+      -not (Test-Path -LiteralPath (Join-Path $FixedRuntime 'msedgewebview2.exe') -PathType Leaf)) {
+    throw 'WebView2Runtime must contain an extracted Microsoft WebView2 Fixed Version Runtime.'
+  }
 }
 $Helper = Join-Path $Payload 'Assets\GIFA-GamepadPoller.exe'
 if (-not (Test-Path -LiteralPath $App -PathType Leaf) -or -not (Test-Path -LiteralPath (Join-Path $Payload 'GIFA.dll') -PathType Leaf) -or
@@ -24,7 +29,9 @@ if (-not (Test-Path -LiteralPath $App -PathType Leaf) -or -not (Test-Path -Liter
   throw 'An independent publish directory with the app and hardware helper is required.'
 }
 foreach ($Item in Get-ChildItem -LiteralPath $Source -Recurse -Force) {
-  if (($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $Item.Name -in @('data','WebView2','WebView2Profile','settings.json','bearing.json','.gifa-csharp-data','Cookies','Preferences')) {
+  if (($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      $Item.Name -in @('data','WebView2','WebView2Profile','User Data','settings.json','bearing.json','.gifa-csharp-data','Cookies','Preferences','Local State') -or
+      $Item.Name -like '*.WebView2') {
     throw 'Publish directory contains a link or a runtime profile and cannot be archived.'
   }
 }

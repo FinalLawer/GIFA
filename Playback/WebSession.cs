@@ -9,6 +9,8 @@ namespace Gifa.Playback;
 
 internal sealed class WebSession(string folder) : IDisposable
 {
+    // The newest required API is NavigationCompletedEventArgs.HttpStatusCode.
+    private const string MinimumRuntimeVersion = "102.0.1245.22";
     private Task<CoreWebView2Environment>? runtime;
     private Window? login;
 
@@ -16,14 +18,50 @@ internal sealed class WebSession(string folder) : IDisposable
     internal CoreWebView2? LoginBrowser { get; private set; }
     public async Task<CoreWebView2Environment> GetEnvironmentAsync()
     {
-        if (runtime is not null) return await runtime;
-        Directory.CreateDirectory(folder);
+        var pending = runtime;
         try
         {
-            return await (runtime = CoreWebView2Environment.CreateAsync(userDataFolder: folder,
-                options: new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--autoplay-policy=no-user-gesture-required" }));
+            pending ??= runtime = CreateEnvironmentAsync();
+            return await pending;
         }
-        catch { runtime = null; throw; }
+        catch (Exception error)
+        {
+            if (ReferenceEquals(runtime, pending))
+            {
+                runtime = null;
+                StartupLog.Write("初始化 WebView2 失败", error);
+            }
+            if (error is WebView2RuntimeNotFoundException)
+                throw new InvalidOperationException("找不到 WebView2 运行时。请安装微软 WebView2 Evergreen x64，或使用 GIFA 兼容绿色版。", error);
+            throw;
+        }
+    }
+
+    private async Task<CoreWebView2Environment> CreateEnvironmentAsync()
+    {
+        var appDirectory = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
+        var fixedDirectory = Path.Combine(appDirectory, "WebView2Runtime");
+        var installedVersion = FindRuntimeVersion(null);
+        var fixedVersion = File.Exists(Path.Combine(fixedDirectory, "msedgewebview2.exe"))
+            ? FindRuntimeVersion(fixedDirectory) : null;
+        var useFixed = fixedVersion is not null && (installedVersion is null ||
+            CoreWebView2Environment.CompareBrowserVersions(fixedVersion, installedVersion) >= 0);
+        var version = useFixed ? fixedVersion : installedVersion;
+        if (version is null)
+            throw new WebView2RuntimeNotFoundException();
+        if (CoreWebView2Environment.CompareBrowserVersions(version, MinimumRuntimeVersion) < 0)
+            throw new InvalidOperationException($"WebView2 {version} 版本过旧。请更新微软 WebView2 Evergreen x64，或使用 GIFA 兼容绿色版。");
+
+        Directory.CreateDirectory(folder);
+        StartupLog.Write($"正在初始化 WebView2 {version}（{(useFixed ? "随附运行时" : "系统运行时")}）");
+        return await CoreWebView2Environment.CreateAsync(useFixed ? fixedDirectory : null, userDataFolder: folder,
+            options: new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--autoplay-policy=no-user-gesture-required" });
+    }
+
+    private static string? FindRuntimeVersion(string? executableFolder)
+    {
+        try { return CoreWebView2Environment.GetAvailableBrowserVersionString(executableFolder); }
+        catch (WebView2RuntimeNotFoundException) { return null; }
     }
 
     public static bool Allowed(string? address, bool login)
@@ -43,7 +81,12 @@ internal sealed class WebSession(string folder) : IDisposable
         browser.NavigationStarting += (_, args) => { if (!Allowed(args.Uri, login)) args.Cancel = true; };
         browser.NewWindowRequested += (_, args) => args.Handled = true;
         browser.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
-        browser.DownloadStarting += (_, args) => args.Cancel = true;
+        try { browser.DownloadStarting += (_, args) => args.Cancel = true; }
+        catch (Exception error) when (error is NotImplementedException or InvalidCastException)
+        {
+            StartupLog.Write("WebView2 不支持下载拦截", error);
+            throw new InvalidOperationException("当前 WebView2 运行时不支持 GIFA 所需的接口。请更新微软 WebView2 Evergreen x64，或使用 GIFA 兼容绿色版。", error);
+        }
     }
 
     internal static async Task<bool> HasSessionAsync(CoreWebView2 browser) =>
@@ -126,8 +169,9 @@ internal sealed class WebSession(string folder) : IDisposable
             timer.Start();
         }
         catch when (expired) { }
-        catch
+        catch (Exception error)
         {
+            StartupLog.Write("打开 WebView2 登录页失败", error);
             popup.Close();
             throw;
         }

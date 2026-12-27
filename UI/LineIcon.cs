@@ -12,6 +12,7 @@ public sealed class LineIcon : FrameworkElement
         ["bearing"] = Combine(Circle(12, 12, 9), Lines("M15.6 8.4L13.5 13.5 8.4 15.6 10.5 10.5Z")),
         ["player"] = Combine(new RectangleGeometry(new Rect(3, 4.5, 18, 15), 2, 2), Lines("M3 9.5H21 M7 7H7.1 M9.5 7H9.6")),
         ["shortcuts"] = Combine(new RectangleGeometry(new Rect(2.5, 6, 19, 12), 2, 2), Lines("M6 10H6.1 M10 10H10.1 M14 10H14.1 M18 10H18.1 M6 14H6.1 M10 14H10.1 M14 14H14.1 M18 14H18.1")),
+        ["assistance"] = Lines("M7.5 6H16.5C18.5 6 19.8 7.2 20.3 9.2L22 16C22.5 18.3 20.3 19.4 18.7 18.1L15.5 15.5H8.5L5.3 18.1C3.7 19.4 1.5 18.3 2 16L3.7 9.2C4.2 7.2 5.5 6 7.5 6Z M6 10.5H10 M8 8.5V12.5 M15.5 11.5H15.6 M18 9H18.1"),
         ["settings"] = Combine(Circle(12, 12, 3), Lines("M9.8 3H14.2L14.8 5.6 16.4 6.5 19 5.7 21.2 9.5 19.2 11.3 19.2 12.7 21.2 14.5 19 18.3 16.4 17.5 14.8 18.4 14.2 21H9.8L9.2 18.4 7.6 17.5 5 18.3 2.8 14.5 4.8 12.7 4.8 11.3 2.8 9.5 5 5.7 7.6 6.5 9.2 5.6Z")),
         ["sidebar"] = Combine(new RectangleGeometry(new Rect(3, 5, 18, 14), 2, 2), Lines("M9 5V19")),
         ["account"] = Combine(Circle(12, 8, 3.5), Lines("M5 20V18A3 3 0 0 1 8 15H16A3 3 0 0 1 19 18V20Z")),

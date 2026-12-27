@@ -12,6 +12,7 @@ public enum LauncherCloseAction { Ask, HideToTray, Exit }
 public sealed class AppSettings
 {
     public List<GuideEntry> Guides { get; set; } = [];
+    public List<GuideFolder> GuideFolders { get; set; } = [];
     public string? LastVideoId { get; set; }
     public int LastPart { get; set; } = 1;
     public string LastTitle { get; set; } = string.Empty;
@@ -20,6 +21,7 @@ public sealed class AppSettings
     public DateTimeOffset LastWatchedAt { get; set; }
     public bool LightTheme { get; set; }
     public bool SidebarExpanded { get; set; }
+    public bool ElevationHintSeen { get; set; }
     public LauncherCloseAction CloseAction { get; set; } = LauncherCloseAction.Ask;
     public bool ResumeOnLaunch { get; set; } = true;
     public bool Pinned { get; set; } = true;
@@ -35,7 +37,9 @@ public sealed class AppSettings
     public bool EnableSubtitle { get; set; }
     public bool EnableBearing { get; set; }
     public bool EnableViewBearing { get; set; }
+    public bool ShowBearingLayoutPicker { get; set; } = true;
     public bool EnableGamepad { get; set; }
+    public bool EnableAutoStory { get; set; }
     internal const double MinimumDanmakuSpeed = .5;
     internal const double MaximumDanmakuSpeed = 2;
     public double DanmakuOpacity { get; set; } = .8;

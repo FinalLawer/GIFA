@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Reflection;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
@@ -16,6 +17,9 @@ internal sealed class UpdatePanel : IDisposable
 {
     private enum Phase { Idle, Checking, Current, NoRelease, Available, Downloading, Saved, Canceled, Error }
 
+    private static readonly string Prerelease = typeof(UpdatePanel).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+        ?.InformationalVersion.Split('+', 2)[0].Split('-', 2).ElementAtOrDefault(1) ?? string.Empty;
+    private static readonly bool IsBeta = Prerelease == "beta" || Prerelease.StartsWith("beta.", StringComparison.Ordinal);
     private readonly Action<string> status;
     private readonly ReleaseUpdates updates = ReleaseUpdates.Create();
     private readonly Version? current = ReadCurrentVersion();
@@ -52,7 +56,9 @@ internal sealed class UpdatePanel : IDisposable
         body.Children.Add(hint);
 
         var facts = new UniformGrid { Columns = 4, Margin = new Thickness(0, 12, 0, 0) };
-        facts.Children.Add(Fact("当前版本", SettingsRows.Text(FormatVersion(current))));
+        var currentLabel = FormatVersion(current);
+        if (IsBeta && current is not null) currentLabel += "-" + Prerelease;
+        facts.Children.Add(Fact("当前版本", SettingsRows.Text(currentLabel)));
         facts.Children.Add(Fact("最新版本", latestVersion));
         facts.Children.Add(Fact("版本类型", SettingsRows.Text("Windows x64 ZIP")));
         facts.Children.Add(Fact("下载大小", downloadSize));
@@ -129,7 +135,7 @@ internal sealed class UpdatePanel : IDisposable
         latestVersion.Text = downloadSize.Text = "—";
         SetUpdateAvailable(false);
         SetPhase(Phase.Checking, "正在检查官方发行…");
-        var result = await updates.CheckAsync(current, cancellationToken);
+        var result = await updates.CheckAsync(current, cancellationToken, IsBeta);
         if (disposed) return;
         cancellationToken.ThrowIfCancellationRequested();
         officialPage = ReleaseUpdates.ReleasePage(result.Latest);
@@ -148,7 +154,7 @@ internal sealed class UpdatePanel : IDisposable
             ReleaseState.Verified => (Phase.Available, $"{version} 的发布签名已验证。可保存 ZIP；不会自动安装。"),
             _ => (Phase.Error, "无法确认发行状态。")
         };
-        SetUpdateAvailable(result.Latest is { } latest && latest > current);
+        SetUpdateAvailable(next == Phase.Available);
         SetPhase(next, message);
     }
 
@@ -166,7 +172,7 @@ internal sealed class UpdatePanel : IDisposable
         offer = null;
         progressText.Text = "正在复查发布签名、下载并校验 ZIP…";
         SetPhase(Phase.Downloading, $"正在获取 GIFA v{selected.Version}…");
-        byte[] bytes = await updates.DownloadAsync(current, selected, cancellationToken);
+        byte[] bytes = await updates.DownloadAsync(current, selected, cancellationToken, IsBeta);
         cancellationToken.ThrowIfCancellationRequested();
         progressText.Text = "校验通过，正在保存 ZIP…";
         await SaveNewZipAsync(directory, selected.Name, bytes, cancellationToken);

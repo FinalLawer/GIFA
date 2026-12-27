@@ -40,8 +40,17 @@ public partial class Launcher : Window
         Width = Math.Round(Math.Min(1280, Math.Min(Math.Max(800, work.Width - 80), Math.Max(450, work.Height - 70) * 16 / 9)));
         Height = Math.Round(Width * 9 / 16);
         using var identity = WindowsIdentity.GetCurrent();
-        ElevationBanner.Visibility = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)
-            ? Visibility.Collapsed : Visibility.Visible;
+        var elevated = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        ShortcutElevation.Visibility = elevated ? Visibility.Collapsed : Visibility.Visible;
+        ElevationBanner.Visibility = elevated || host.Settings.ElevationHintSeen ? Visibility.Collapsed : Visibility.Visible;
+        if (ElevationBanner.Visibility == Visibility.Visible)
+        {
+            Loaded += (_, _) =>
+            {
+                host.Settings.ElevationHintSeen = true;
+                host.SaveSoon();
+            };
+        }
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); ToastBox.Visibility = Visibility.Collapsed; };
         HoldRateControl.DisplayMemberPath = nameof(RateChoice.Label);
         HoldRateControl.ItemsSource = new[] { 1.25, 1.5, 2d, 2.5, 3d }.Select(rate => new RateChoice(rate)).ToArray();
@@ -58,7 +67,7 @@ public partial class Launcher : Window
     internal bool SuppressesHotkeys => closeRequestPending || IsActive && (recording != null || IsAddingGuide || Keyboard.FocusedElement is TextBoxBase);
     internal void Status(string text)
     {
-        if (IsAddingGuide || string.IsNullOrWhiteSpace(text) || text == DesktopSession.ReadyStatus || !IsLoaded) return;
+        if (IsAddingGuide || (adding && IsFirstGuide) || string.IsNullOrWhiteSpace(text) || text == DesktopSession.ReadyStatus || !IsLoaded) return;
         Banner.Text = text;
         ToastBox.Visibility = Visibility.Visible;
         toastTimer.Stop();
@@ -97,12 +106,21 @@ public partial class Launcher : Window
     {
         if (sender is not RadioButton { Tag: string page } || GuidePage is null) return;
         EndRecording();
-        PageTitle.Text = page switch { "bearing" => "方位标定", "player" => "浮窗设置", "shortcuts" => "快捷键", "settings" => "设置", _ => "视频队列" };
+        PageTitle.Text = page switch
+        {
+            "bearing" => "方位标定",
+            "player" => "浮窗设置",
+            "shortcuts" => "快捷键",
+            "assistance" => "辅助操作",
+            "settings" => "设置",
+            _ => "视频队列"
+        };
         PageIcon.Symbol = page;
         GuidePage.Visibility = PageVisibility("guides");
         BearingPage.Visibility = PageVisibility("bearing");
         PlayerPage.Visibility = PageVisibility("player");
         ShortcutsPage.Visibility = PageVisibility("shortcuts");
+        AssistancePage.Visibility = PageVisibility("assistance");
         SettingsPage.Visibility = PageVisibility("settings");
         Visibility PageVisibility(string name) => page == name ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -142,6 +160,7 @@ public partial class Launcher : Window
             HoldRateControl.SelectedItem = ((RateChoice[])HoldRateControl.ItemsSource).FirstOrDefault(rate => rate.Rate == settings.HoldRate);
             ClosePreference.SelectedValue = settings.CloseAction;
             ResumePreference.IsChecked = settings.ResumeOnLaunch;
+            AutoStory.IsChecked = settings.EnableAutoStory;
             SetPalette(settings.LightTheme);
         }
         finally { updating = false; }
@@ -221,6 +240,11 @@ public partial class Launcher : Window
         host.SaveSoon();
     }
 
+    private void AutoStoryChanged(object sender, RoutedEventArgs args)
+    {
+        if (!updating) host.SetAutoStory(AutoStory.IsChecked == true);
+    }
+
     private void ClosePreferenceChanged(object sender, SelectionChangedEventArgs args)
     {
         if (updating || ClosePreference.SelectedValue is not LauncherCloseAction action) return;
@@ -262,6 +286,7 @@ public partial class Launcher : Window
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+    private void DismissElevationClicked(object sender, RoutedEventArgs args) => ElevationBanner.Visibility = Visibility.Collapsed;
     private void ElevationClicked(object sender, RoutedEventArgs args) => host.RequestElevation();
 
     protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
@@ -288,7 +313,7 @@ public partial class Launcher : Window
         {
             args.Handled = true;
             GuideNavigation.IsChecked = true;
-            SearchGuide.Focus();
+            (IsFirstGuide ? NewGuide : SearchGuide).Focus();
         }
         else base.OnPreviewKeyDown(args);
     }

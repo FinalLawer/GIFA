@@ -28,17 +28,19 @@ internal sealed class PlaybackChrome : IDisposable
     private readonly NativeVideoWindow window;
     private readonly ResourceDictionary theme;
     private readonly ChromeSurface topHost, footerHost, stageHost;
-    private readonly Grid topRoot, footerRoot, stageRoot, title, footer;
+    private readonly Grid topRoot, footerRoot, stageRoot, footer, grip;
+    private readonly DockPanel title;
     private readonly StackPanel tools, stageActions;
     private readonly Border titleCell, address, videoGlyph, toolSeparator, footerFrame, footerLine;
     private readonly TextBlock brandName, titleText, time, stageMessage, stageHint, urlHint;
     private readonly TextBox edit;
     private readonly ComboBox parts, layouts;
-    private readonly Button link, settings, minimize, close, load, play, rate, mute, retry, openBrowser;
+    private readonly Button link, settings, minimize, maximize, close, load, play, rate, mute, retry, openBrowser;
     private readonly PlaybackSeekBar seek = new();
     private readonly Dictionary<int, ComboBoxItem> partItems = new();
     private bool stageVisible = true;
-    private bool playing, muted, changingChoices;
+    private bool showLayoutPicker;
+    private bool playing, muted, changingChoices, maximized;
     private bool footerShown = true;
     private int activePart;
     private long lastUse = Environment.TickCount64;
@@ -63,7 +65,7 @@ internal sealed class PlaybackChrome : IDisposable
         topRoot.RowDefinitions.Add(new() { Height = new(NativeVideoWindow.TitleHeight) });
         topRoot.RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
         var titleBorder = new Border { BorderBrush = Line, BorderThickness = new(0, 0, 0, 1), Padding = new(10, 0, 4, 0) };
-        title = Columns(GridLength.Auto, new(1, GridUnitType.Star), GridLength.Auto);
+        title = new DockPanel();
         titleBorder.Child = title;
         Add(topRoot, titleBorder);
         var brand = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -74,11 +76,9 @@ internal sealed class PlaybackChrome : IDisposable
         brandName = Text("GIFA", 12, Subtle, new(7, 0, 0, 0));
         brandName.FontWeight = FontWeights.SemiBold;
         brand.Children.Add(brandName);
-        Add(title, brand);
         titleText = Text("", 11.5, Foreground);
         titleText.TextTrimming = TextTrimming.CharacterEllipsis;
         titleCell = new Border { Child = titleText, BorderBrush = Line, Margin = new(8, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        Add(title, titleCell, 1);
         tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent };
         layouts = Select("layoutSelect", "视频小地图布局", 112);
         parts = Select("partSelect", "分 P", 150);
@@ -86,11 +86,15 @@ internal sealed class PlaybackChrome : IDisposable
         link = CreateButton("btnLink", "换视频（粘贴链接）", "ChromeButton", Icon(LinkIcon), ToggleAddress);
         settings = CreateButton("btnSettings", "打开启动器（全部设置）", "ChromeButton", Icon(GearIcon), () => LauncherRequested?.Invoke());
         minimize = CreateButton("btnMin", "最小化", "ChromeButton", Icon(MinIcon), window.Minimize);
+        maximize = CreateButton("btnMax", "最大化", "ChromeButton", Icon(MaxIcon), window.ToggleMaximize);
         close = CreateButton("btnClose", "关闭浮窗", "ChromeClose", Icon(CloseIcon), window.Dispose);
         toolSeparator = new Border { Width = 1, Height = 12, Background = Line, Margin = new(5, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
-        link.Margin = minimize.Margin = new(0, 0, 2, 0);
-        foreach (var element in new UIElement[] { layouts, parts, link, settings, toolSeparator, minimize, close }) tools.Children.Add(element);
-        Add(title, tools, 2);
+        link.Margin = minimize.Margin = maximize.Margin = new(0, 0, 2, 0);
+        foreach (var element in new UIElement[] { layouts, parts, link, settings, toolSeparator, minimize, maximize, close }) tools.Children.Add(element);
+        DockPanel.SetDock(tools, Dock.Right);
+        title.Children.Add(tools);
+        title.Children.Add(brand);
+        title.Children.Add(titleCell);
 
         address = new Border { BorderBrush = Line, BorderThickness = new(0, 0, 0, 1), Padding = new(8, 6, 8, 6) };
         var form = Columns(new(1, GridUnitType.Star), GridLength.Auto);
@@ -134,7 +138,7 @@ internal sealed class PlaybackChrome : IDisposable
         Add(footer, seek, 2);
         Add(footer, rate, 3);
         Add(footer, mute, 4);
-        var grip = new Grid { Width = 14, Height = 14, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+        grip = new Grid { Width = 14, Height = 14, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
         grip.Children.Add(new Path { Data = Geometry.Parse("M 4,10 L 10,4 M 7,14 L 14,7"), Stroke = ColorBrush(0xFFFFFF, 71), StrokeThickness = .9 });
         footerRoot.Children.Add(grip);
 
@@ -196,12 +200,23 @@ internal sealed class PlaybackChrome : IDisposable
     internal void Layout(PlaybackRects rects, bool allowStatusCover = true)
     {
         var width = rects.Top.Width / rects.PixelsPerDip;
-        var compact = width <= 458;
+        var showLayouts = showLayoutPicker && width > 458 && layouts.Items.Count >= 2;
+        var compact = width <= 458 || (showLayouts && width <= 560);
         var tight = width <= 328;
+        if (window.Maximized != maximized)
+        {
+            maximized = window.Maximized;
+            maximize.Content = Icon(maximized ? RestoreIcon : MaxIcon);
+            var label = maximized ? "还原" : "最大化";
+            maximize.ToolTip = label;
+            AutomationProperties.SetName(maximize, label);
+            grip.Visibility = maximized ? Visibility.Collapsed : Visibility.Visible;
+        }
         brandName.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        layouts.Visibility = !compact && layouts.Items.Count >= 2 ? Visibility.Visible : Visibility.Collapsed;
-        parts.MaxWidth = compact ? 96 : 150;
-        UpdateTitleBorder(compact);
+        layouts.Visibility = showLayouts ? Visibility.Visible : Visibility.Collapsed;
+        // Reserve space for the window controls even with two long drop-down labels.
+        parts.MaxWidth = compact ? Math.Clamp(width - 182, 54, 96) : 150;
+        UpdateTitleBorder();
         toolSeparator.Visibility = time.Visibility = tight ? Visibility.Collapsed : Visibility.Visible;
         var gap = tight ? 6 : 9;
         seek.Margin = rate.Margin = mute.Margin = new(gap, 0, 0, 0);
@@ -255,12 +270,12 @@ internal sealed class PlaybackChrome : IDisposable
         if (titleText.Text == value) return;
         titleText.Text = value;
         titleCell.ToolTip = value.Length == 0 ? null : value;
-        UpdateTitleBorder(topRoot.ActualWidth <= 458);
+        UpdateTitleBorder();
     }
 
-    private void UpdateTitleBorder(bool compact)
+    private void UpdateTitleBorder()
     {
-        var lined = !compact && titleText.Text.Length != 0;
+        var lined = brandName.Visibility == Visibility.Visible && titleText.Text.Length != 0;
         titleCell.BorderThickness = lined ? new(1, 0, 0, 0) : new(0);
         titleCell.Padding = lined ? new(9, 0, 0, 0) : new(0);
     }
@@ -308,11 +323,12 @@ internal sealed class PlaybackChrome : IDisposable
         finally { changingChoices = false; }
     }
 
-    internal void SetLayoutOptions(IReadOnlyList<(string Id, string Name)> options, string? activeId)
+    internal void SetLayoutOptions(IReadOnlyList<(string Id, string Name)> options, string? activeId, bool showPicker)
     {
         changingChoices = true;
         try
         {
+            showLayoutPicker = showPicker;
             layouts.IsDropDownOpen = false;
             layouts.Items.Clear();
             ComboBoxItem? selected = null;
@@ -455,7 +471,7 @@ internal sealed class PlaybackChrome : IDisposable
         if (parts.IsDropDownOpen || layouts.IsDropDownOpen) return;
         if (args.Key == Key.Tab && (Keyboard.Modifiers & ~ModifierKeys.Shift) == 0)
         {
-            var order = new Control[] { layouts, parts, link, settings, minimize, close, edit, load, retry, openBrowser, play, seek, rate, mute }
+            var order = new Control[] { layouts, parts, link, settings, minimize, maximize, close, edit, load, retry, openBrowser, play, seek, rate, mute }
                 .Where(element => element.IsVisible && element.IsEnabled && (footerShown || !footer.IsKeyboardFocusWithin)).ToArray();
             var index = Array.FindIndex(order, element => element.IsKeyboardFocusWithin);
             if (order.Length != 0)
@@ -594,6 +610,8 @@ internal sealed class PlaybackChrome : IDisposable
     private static readonly Geometry LinkIcon = GeometryFor("M10 13a5 5 0 0 0 7.54 .54l3 -3a5 5 0 0 0 -7.07 -7.07l-1.72 1.71 M14 11a5 5 0 0 0 -7.54 -.54l-3 3a5 5 0 0 0 7.07 7.07l1.71 -1.71");
     private static readonly Geometry GearIcon = GeometryFor("M15 12 A3 3 0 1 1 9 12 A3 3 0 1 1 15 12 M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06 .06a2 2 0 0 1 0 2.83 2 2 0 0 1 -2.83 0l-.06 -.06a1.65 1.65 0 0 0 -1.82 -.33 1.65 1.65 0 0 0 -1 1.51V21a2 2 0 0 1 -2 2 2 2 0 0 1 -2 -2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0 -1.82 .33l-.06 .06a2 2 0 0 1 -2.83 0 2 2 0 0 1 0 -2.83l.06 -.06a1.65 1.65 0 0 0 .33 -1.82 1.65 1.65 0 0 0 -1.51 -1H3a2 2 0 0 1 -2 -2 2 2 0 0 1 2 -2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0 -.33 -1.82l-.06 -.06a2 2 0 0 1 0 -2.83 2 2 0 0 1 2.83 0l.06 .06a1.65 1.65 0 0 0 1.82 .33H9a1.65 1.65 0 0 0 1 -1.51V3a2 2 0 0 1 2 -2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82 -.33l.06 -.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06 .06a1.65 1.65 0 0 0 -.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1 -2 2h-.09a1.65 1.65 0 0 0 -1.51 1z");
     private static readonly Geometry MinIcon = GeometryFor("M6 12.5h12");
+    private static readonly Geometry MaxIcon = GeometryFor("M5 5H19V19H5Z");
+    private static readonly Geometry RestoreIcon = GeometryFor("M5 9H15V19H5Z M9 6V5H19V15H18");
     private static readonly Geometry CloseIcon = GeometryFor("M6.5 6.5l11 11 M17.5 6.5l-11 11");
     private static readonly Geometry PlayIcon = GeometryFor("M8 5v14l11 -7z");
     private static readonly Geometry PauseIcon = GeometryFor("M8.5 5.5v13 M15.5 5.5v13");

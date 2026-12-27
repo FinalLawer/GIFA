@@ -147,11 +147,11 @@ public static class BiliAddress
             : null;
     }
 
-    internal static Uri VideoUrl(string id, int part)
+    internal static Uri VideoUrl(string id, int part, bool autoplay = true)
     {
         var validId = NormalizeId(id) ?? throw new ArgumentException("Invalid Bilibili video ID.", nameof(id));
         var page = Math.Max(1, part).ToString(CultureInfo.InvariantCulture);
-        return new($"https://www.bilibili.com{VideoPath}{validId}/?p={page}&autoplay=1");
+        return new($"https://www.bilibili.com{VideoPath}{validId}/?p={page}&autoplay={(autoplay ? 1 : 0)}");
     }
 
     internal static string CoverUrl(string? value)

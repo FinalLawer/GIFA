@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using Gifa.Core;
 using Gifa.Input;
 using Gifa.Playback;
+using Gifa.Story;
 using Forms = System.Windows.Forms;
 
 namespace Gifa;
@@ -21,6 +22,7 @@ internal sealed partial class DesktopSession : IDisposable
     private readonly DispatcherTimer saveTimer;
     private readonly WebSession web;
     private readonly ShortcutService? shortcuts;
+    private readonly AutoStoryService? autoStory;
     private readonly Forms.NotifyIcon? tray;
     private Launcher? launcher;
     private BrowserPlayer? player;
@@ -58,6 +60,8 @@ internal sealed partial class DesktopSession : IDisposable
         saveTimer.Tick += (_, _) => SaveNow();
         if (!verification)
         {
+            autoStory = new AutoStoryService(Status);
+            autoStory.SetEnabled(Settings.EnableAutoStory);
             shortcuts = new ShortcutService((action, phase) => _ = RunActionAsync(action, phase),
                 () => launcher?.SuppressesHotkeys == true || player?.IsEditingChrome == true || bearings?.IsPlacingMarker == true || LoginBrowser != null);
             ShortcutConflicts = shortcuts.SetBindings(Settings.Shortcuts).Conflicts;
@@ -131,16 +135,16 @@ internal sealed partial class DesktopSession : IDisposable
         return data;
     }
 
-    internal async Task<bool> AddAsync(string input, bool play)
+    internal async Task<bool> AddAsync(string input, bool play, string? folderId = null)
     {
         Status("正在读取 B 站视频信息…");
         var address = await metadataClient.ResolveAsync(input);
         if (address is null) { Status("请输入有效的 B 站视频链接、短链或 BV 号。"); return false; }
         var data = await MetadataAsync(address.Id);
         if (exiting) return false;
-        var guide = GuideQueue.Add(Settings, address, data);
+        var guide = GuideQueue.Add(Settings, address, data, folderId);
         SaveSoon();
-        launcher?.RefreshQueue(guide.Id);
+        launcher?.RefreshAddedGuide(guide);
         if (play) await PlayAsync(new BiliVideo(guide.Id, address.Part), data);
         else Status("已加入视频队列。");
         return true;
@@ -368,6 +372,13 @@ internal sealed partial class DesktopSession : IDisposable
         app.Shutdown(exitCode);
     }
 
+    internal void SetAutoStory(bool enabled)
+    {
+        Settings.EnableAutoStory = enabled;
+        autoStory?.SetEnabled(enabled);
+        SaveSoon();
+    }
+
     internal void SaveSoon() { if (!disposed && !saveTimer.IsEnabled) saveTimer.Start(); }
     private void SaveNow()
     {
@@ -403,6 +414,7 @@ internal sealed partial class DesktopSession : IDisposable
     {
         if (disposed) return;
         disposed = exiting = true;
+        autoStory?.Dispose();
         StopPlayer();
         ReleaseExtras();
         web.Dispose();

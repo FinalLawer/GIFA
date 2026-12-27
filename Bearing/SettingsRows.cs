@@ -66,14 +66,20 @@ internal static class SettingsRows
         return Rule(layout, 46, new Thickness(2, 7, 2, 7));
     }
 
-    internal static Border SwitchRow(string title, TextBlock subtitle, out CheckBox toggle)
+    internal static CheckBox Switch(string title, TextBlock? subtitle = null)
     {
-        toggle = new CheckBox
+        var toggle = new CheckBox
         {
             Content = Caption(title, subtitle), Template = SwitchTemplate,
-            Margin = new Thickness(0), MinHeight = 45, Cursor = Cursors.Hand
+            Margin = new Thickness(0), MinHeight = subtitle is null ? 31 : 45, Cursor = Cursors.Hand
         };
         AutomationProperties.SetName(toggle, title);
+        return toggle;
+    }
+
+    internal static Border SwitchRow(string title, TextBlock subtitle, out CheckBox toggle)
+    {
+        toggle = Switch(title, subtitle);
         return Rule(toggle, 46);
     }
 
