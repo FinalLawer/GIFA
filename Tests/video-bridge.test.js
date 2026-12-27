@@ -126,6 +126,7 @@ function fixture({ loginRequired = false, hasTrack = true, selected = false } = 
         get clicks() { return optionClicks; },
         get subtitle() { return messages.at(-1)?.subtitle; },
         get mirror() { return document.getElementById('gifa-native-caption'); },
+        get pageStyle() { return document.getElementById('gifa-native-style')?.textContent ?? ''; },
         replaceVideo() {
             video.isConnected = false;
             video = newVideo();
@@ -153,6 +154,18 @@ function cue(textContent, { legacy = false, visible = true, multiline = false } 
         }
     };
 }
+
+test('normal and lightweight rendering preserve the original right column, parts and comments', () => {
+    const f = fixture();
+    for (const selector of ['.right-container', '#reco_list', '#commentapp', '.bili-comments', '.video-sections-container', '.video-pod', '.recommend-list-v1'])
+        assert.ok(!f.pageStyle.includes(selector), `${selector} must not be hidden by the base page style`);
+    const preserved = bridge.match(/const preservedContent = '([^']+)'/)?.[1] ?? '';
+    for (const selector of ['.right-container', '#reco_list', '#commentapp', '.bili-comments', '.video-sections-container', '.video-pod', '.recommend-list-v1'])
+        assert.ok(preserved.split(',').includes(selector), `${selector} must also be excluded from lightweight hiding`);
+    assert.ok(bridge.includes('!panel.closest(preservedContent)'));
+    f.command('leanPage', true);
+    assert.ok(!f.pageStyle.includes('.right-container'));
+});
 
 test('the saved rate survives script resets, source changes, and replacement video elements', () => {
     const f = fixture();

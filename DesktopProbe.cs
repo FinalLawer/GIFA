@@ -32,6 +32,13 @@ internal static class DesktopProbe
                 """) : "null";
             throw new TimeoutException(error.Message + "；页面状态 " + page, error);
         }
+        await VerifyOriginalPageAsync(player);
+        session.Settings.LeanPage = true;
+        await player.ApplyPageRenderingAsync();
+        await VerifyOriginalPageAsync(player);
+        session.Settings.LeanPage = false;
+        await player.ApplyPageRenderingAsync();
+        await VerifyMaximizeRestoreAsync(player);
         var first = player.Current!;
         const double preferredRate = 1.5;
         session.Settings.Rate = preferredRate;
@@ -93,7 +100,8 @@ internal static class DesktopProbe
         {
             ok = true, video = first.Url, title, dimensions = new[] { first.Width, first.Height }, first.Frames,
             persisted = entry.Position, resumed, continued, secondPart, preferredRate, holdRateRestored = true, launcherReopened = true,
-            relativeJumpsStayOnPart = true, desktopClickThrough = true, immersion, sharedLoginForm = true, reportType = "public video smoke"
+            relativeJumpsStayOnPart = true, desktopClickThrough = true, immersion, sharedLoginForm = true,
+            originalRightAndParts = true, maximizeRestore = true, reportType = "public video smoke"
         }, new JsonSerializerOptions { WriteIndented = true });
 
         async Task CheckJumpAsync(PlayerAction action, double offset)
@@ -115,6 +123,29 @@ internal static class DesktopProbe
             }
             finally { resumedPlayer.Sampled -= Observe; }
         }
+    }
+
+    private static async Task VerifyMaximizeRestoreAsync(Playback.BrowserPlayer player)
+    {
+        if (IsZoomed(player.Handle)) throw new InvalidOperationException("验收开始时浮窗不应处于最大化状态");
+        ShowWindow(player.Handle, 3);
+        await WaitAsync(() => IsZoomed(player.Handle), () => "浮窗最大化未生效", 5);
+        ShowWindow(player.Handle, 9);
+        await WaitAsync(() => !IsZoomed(player.Handle), () => "浮窗最大化后未能还原", 5);
+    }
+
+    private static async Task VerifyOriginalPageAsync(Playback.BrowserPlayer player)
+    {
+        if (player.Core is not { } browser) throw new InvalidOperationException("播放器页面尚未创建");
+        var visible = await browser.ExecuteScriptAsync("""
+            (() => {
+                const right = document.querySelector('.right-container,#reco_list');
+                const parts = document.querySelector('.video-sections-container,.video-pod');
+                const shown = element => !!element && getComputedStyle(element).display !== 'none' && element.getClientRects().length > 0;
+                return shown(right) && shown(parts);
+            })()
+            """);
+        if (visible != "true") throw new InvalidOperationException("B 站原右侧栏或分 P 列表仍被隐藏");
     }
 
     private static async Task VerifyDesktopInputAsync(Playback.BrowserPlayer player)
@@ -164,6 +195,8 @@ internal static class DesktopProbe
 
     [StructLayout(LayoutKind.Sequential)] private struct PixelPoint { public int X, Y; }
     [DllImport("user32")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32")] private static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32")] private static extern bool IsZoomed(IntPtr window);
     [DllImport("user32")] private static extern IntPtr WindowFromPoint(PixelPoint point);
     [DllImport("user32")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
     [DllImport("user32")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
