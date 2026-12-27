@@ -1,6 +1,6 @@
 # GIFA 项目工作约定
 
-- `current` 维护 C# / .NET 10 / WPF 的 Windows x64 应用。早期提交历史保存在 `main`，JavaScript / Electron 版本保存在 `legacy-js`。不要以强推或重写历史替代归档分支。
+- `main` 维护 C# / .NET 10 / WPF 的 Windows x64 应用。早期提交历史保存在 `main-history`，JavaScript / Electron 版本保存在 `legacy-js`。不要以强推或重写历史替代归档分支。
 - 仓库只提交源码、构建与测试脚本、项目文档、许可和必要产品资源。测试截图、实拍样本、登录资料、第三方工具缓存及发布产物放在仓库外；不要读写正常用户配置来做自动化测试。
 - 构建、验证和分发不覆盖原 Electron 版或其目录。安装器必须保留 C# 用户数据；在独立测试目录或测试安装标识下验收。
 - 当前项目采用 GPL-3.0-only。安装器使用根目录 GPLv3 正文；历史授权和第三方许可按 `NOTICE` 保留，不追溯撤销已有权利。

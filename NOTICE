@@ -17,8 +17,8 @@ The complete license is in LICENSE in the source repository and
 runtime/LICENSE in C# application distributions.
 
 Source code and build scripts: https://github.com/FinalLawer/GIFA
-The current branch maintains the C# / .NET 10 / WPF edition, including its
-installer build. Earlier commits are available on main. The JavaScript /
+The main branch maintains the C# / .NET 10 / WPF edition, including its
+installer build. Earlier commits are available on main-history. The JavaScript /
 Electron edition is preserved on legacy-js.
 For a binary release, obtain the corresponding source and build scripts
 from its identified tag or commit. Distributors of modified binaries must

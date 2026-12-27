@@ -4,7 +4,7 @@ GIFA 是面向所有玩家的 B 站视频浮窗。玩游戏时可以用置顶、
 
 GIFA 最初是为原神攻略跟跑开发的，让玩家边玩边看攻略，随时暂停或回看。需要跟跑时，可以开启小地图方位标记，从适配的视频小地图识别攻略角色和镜头的朝向。
 
-当前正式版使用 C# / .NET 10 / WPF，源码在 `current` 上维护。早期开发记录和原始贡献提交见 [`main` 提交历史](https://github.com/FinalLawer/GIFA/commits/main/)。原 JavaScript / Electron 版的源码和提交历史见 [`legacy-js`](https://github.com/FinalLawer/GIFA/tree/legacy-js)。
+当前正式版使用 C# / .NET 10 / WPF，源码在 `main` 上维护。早期开发记录和原始贡献提交见 [`main-history` 提交历史](https://github.com/FinalLawer/GIFA/commits/main-history/)。原 JavaScript / Electron 版的源码和提交历史见 [`legacy-js`](https://github.com/FinalLawer/GIFA/tree/legacy-js)。
 
 ## 运行
 
