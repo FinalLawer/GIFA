@@ -25,6 +25,8 @@
     const captionObserver = new MutationObserver(() => report('subtitle', true));
     const protectedUi = `${playerShell},.bpx-player-control-wrap,.bpx-player-control-bottom,.bili-mini-login,video`;
     const extraPanels = '.recommend-list-v1,.video-toolbar-container,.comment-container,.video-sections-container,.bili-video-card,.pop-live-small-mode,.fixed-sidenav-storage-component,.ad-report';
+    // Keep Bilibili's original right column, multipart list and comments visible in every page mode.
+    const preservedContent = '.right-container,#reco_list,#commentapp,.bili-comments,.video-sections-container,.video-pod,.recommend-list-v1';
     const leanMarker = 'data-gifa-lean-panel';
     let leanStyle = null;
     let leanPanels = new Set();
@@ -40,7 +42,8 @@
         if (!leanStyle) return;
         const shell = current?.closest(playerShell) || current?.parentElement;
         const next = new Set(shell ? [...document.querySelectorAll(extraPanels)].filter(panel =>
-            !panel.contains(shell) && !shell.contains(panel) && !panel.matches(protectedUi) && !panel.querySelector(protectedUi)) : []);
+            !panel.closest(preservedContent) && !panel.contains(shell) && !shell.contains(panel) &&
+            !panel.matches(protectedUi) && !panel.querySelector(protectedUi)) : []);
         for (const panel of leanPanels) if (!next.has(panel)) panel.removeAttribute(leanMarker);
         for (const panel of next) if (!leanPanels.has(panel)) panel.setAttribute(leanMarker, '');
         leanPanels = next;
@@ -319,7 +322,7 @@
         const node = document.getElementById('gifa-native-style') || document.createElement('style');
         node.id = 'gifa-native-style';
         node.textContent = `
-          .bili-header, #biliMainHeader, .international-header, .right-container, #reco_list, #commentapp, .bili-comments { display:none !important; }
+          .bili-header, #biliMainHeader, .international-header { display:none !important; }
           html, body { background:#000 !important; }
           ${compact ? `html, body { overflow:hidden !important; }
           body * { visibility:hidden !important; }
